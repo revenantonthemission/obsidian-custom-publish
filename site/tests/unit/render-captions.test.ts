@@ -31,4 +31,22 @@ describe('image captions', () => {
       /^<figure class="image-figure"><img src="\/assets\/second\.png"[^>]*><figcaption>두 번째 그림<\/figcaption><\/figure>$/
     );
   });
+
+  test('renders math in an image caption', async () => {
+    const html = await renderMarkdown(
+      '<img src="/assets/second.png" alt="그림 2. 사건 $X_1$의 확률" />'
+    );
+    const caption = /<figcaption>([\s\S]*?)<\/figcaption>/.exec(html)?.[1] ?? '';
+    expect(caption).toContain('class="katex"');
+    expect(caption).not.toContain('$X_1$');
+  });
+
+  test('renders math in a diagram caption', async () => {
+    const html = await renderMarkdown(
+      '<figure class="image-figure diagram-figure"><div class="diagram-container"><img src="/assets/d2-light.svg" alt="" /></div><figcaption>그림 1. $\\sqrt{d_k}$로 스케일링한다.</figcaption></figure>'
+    );
+    const caption = /<figcaption>([\s\S]*?)<\/figcaption>/.exec(html)?.[1] ?? '';
+    expect(caption).toContain('class="katex"');
+    expect(caption).not.toContain('$\\sqrt{d_k}$');
+  });
 });

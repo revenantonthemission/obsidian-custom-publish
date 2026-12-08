@@ -17,9 +17,14 @@ pub static BLOCK_ID_RE: LazyLock<Regex> =
 
 /// Matches image embeds: `![[file.png]]`, `![[file.jpg|300]]`,
 /// `![[file.png|300x200]]`, or `![[file.png|caption]]`.
+/// The caption may hold a `]` that does not close the embed, so a caption can
+/// carry math such as `$A[r] = 4$`.
 /// Groups: 1=filename, 2=extension, 3=pipe value (optional).
 pub static IMAGE_EMBED_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"!\[\[([^\]|]+?\.(?i:(png|jpg|jpeg|gif|svg|webp)))(?:\|([^\]\n]+))?\]\]").unwrap()
+    Regex::new(
+        r"!\[\[([^\]|]+?\.(?i:(png|jpg|jpeg|gif|svg|webp)))(?:\|((?:[^\]\n]|\][^\]\n])*\]?))?\]\]",
+    )
+    .unwrap()
 });
 
 /// Matches an image embed's size suffix: `300` or `300x200`.
@@ -110,6 +115,26 @@ mod tests {
             Some("A caption with 300 numbers")
         );
         assert!(IMAGE_SIZE_RE.captures(&caps[3]).is_none());
+    }
+
+    #[test]
+    fn image_embed_captions_keep_a_bracket_that_is_not_the_closing_pair() {
+        let caps = IMAGE_EMBED_RE
+            .captures("![[figure.png|그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다.]]")
+            .expect("expected image embed");
+        assert_eq!(&caps[1], "figure.png");
+        assert_eq!(
+            caps.get(3).map(|m| m.as_str()),
+            Some("그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다.")
+        );
+    }
+
+    #[test]
+    fn image_embed_captions_keep_a_trailing_bracket() {
+        let caps = IMAGE_EMBED_RE
+            .captures("![[figure.png|배열 A[r]]]")
+            .expect("expected image embed");
+        assert_eq!(caps.get(3).map(|m| m.as_str()), Some("배열 A[r]"));
     }
 
     #[test]
