@@ -240,14 +240,21 @@ pub(crate) fn transform_outside_fences(content: &str, mut f: impl FnMut(&str) ->
                 // Closing fence — pass through as-is
                 result.push_str(line);
             } else {
-                // Opening fence — lowercase the language identifier for Shiki
+                // Opening fence — lowercase the language identifier for Shiki.
+                // The rest of the info string (a title, a caption) keeps its
+                // case.
                 let lang_part = line.trim_start_matches('`');
                 if lang_part.is_empty() {
                     result.push_str(line);
                 } else {
                     let backticks = &line[..line.len() - lang_part.len()];
+                    let language_end = lang_part
+                        .find(char::is_whitespace)
+                        .unwrap_or(lang_part.len());
+                    let (language, rest) = lang_part.split_at(language_end);
                     result.push_str(backticks);
-                    result.push_str(&lang_part.to_lowercase());
+                    result.push_str(&language.to_lowercase());
+                    result.push_str(rest);
                 }
             }
             result.push('\n');
@@ -1051,6 +1058,18 @@ mod tests {
         assert_eq!(images, vec!["x.png".to_string()]);
     }
 
+    #[test]
+    fn test_image_embed_caption_keeps_a_bracket_in_the_alt_text() {
+        let (content, _) = convert_image_embeds(
+            "![[figure.png|그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다.]]",
+            POST_ASSET_URL,
+        );
+        assert_eq!(
+            content,
+            r#"<img src="/assets/figure.png" alt="그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다." />"#
+        );
+    }
+
     fn failure(lang: &str, slug: &str) -> DiagramFailure {
         DiagramFailure {
             lang: lang.to_string(),
@@ -1178,6 +1197,18 @@ mod tests {
         let input = "```\nplain code\n```\n";
         let result = transform_outside_fences(input, |line| line.to_string());
         assert!(result.starts_with("```\n"));
+    }
+
+    #[test]
+    fn test_fence_info_string_keeps_its_case() {
+        let input =
+            "```d2 caption=\"그림 1. Scaled Dot-Product Attention의 ABC 흐름.\"\nA -> B\n```\n";
+        let result = transform_outside_fences(input, |line| line.to_string());
+        assert!(
+            result
+                .starts_with("```d2 caption=\"그림 1. Scaled Dot-Product Attention의 ABC 흐름.\""),
+            "Expected the info string untouched, got: {result}"
+        );
     }
 
     #[test]
