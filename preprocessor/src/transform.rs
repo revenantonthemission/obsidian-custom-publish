@@ -28,9 +28,50 @@ fn html_escape(s: &str) -> String {
 static CALLOUT_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^>\s*\[!(\w+)\]([+-])?\s*(.*)$").unwrap());
 
-static FENCE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ms)^```(d2|typst|mermaid)(?:[ \t]+(\w+))?\n(.*?)^```").unwrap()
-});
+static FENCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?ms)^```(d2|typst|mermaid)([^\n]*)\n(.*?)^```").unwrap());
+
+/// Matches the `caption="…"` parameter of a diagram fence's info string.
+/// The caption may be single-quoted, so a caption that carries double quotes
+/// still fits.
+static FENCE_CAPTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\s|^)caption=(?:"([^"]*)"|'([^']*)')(\s|$)"#).unwrap());
+
+/// The parameters of a diagram fence's info string.
+struct FenceInfo {
+    /// The format word (`svg`, `png`, …) when the fence names one.
+    format: Option<String>,
+    /// The caption text when the fence carries `caption="…"`.
+    caption: Option<String>,
+}
+
+/// Read a diagram fence's info string.
+///
+/// The format word and the caption are the preprocessor's own parameters. An
+/// info string with anything else (`title="…"` and friends) belongs to
+/// another tool, so the fence is left as the code block it was.
+fn parse_fence_info(info: &str) -> Option<FenceInfo> {
+    let mut rest = info.to_string();
+    let mut caption = None;
+    if let Some(caps) = FENCE_CAPTION_RE.captures(info) {
+        caption = Some(
+            caps.get(1)
+                .or_else(|| caps.get(2))
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default(),
+        );
+        rest = FENCE_CAPTION_RE.replace(info, "").to_string();
+    }
+    let rest = rest.trim();
+    let format = if rest.is_empty() {
+        None
+    } else if rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        Some(rest.to_string())
+    } else {
+        return None;
+    };
+    Some(FenceInfo { format, caption })
+}
 
 /// Transform a post's raw content into clean markdown ready for Astro.
 ///
@@ -647,57 +688,116 @@ const MERMAID_THEMES: ThemePair = ThemePair {
 /// - `pdf` / `pptx` — single render, written to asset file, `<a download>` link
 /// - `txt` / `ascii` — single render, wrapped in `<pre>` block
 ///
+/// Every diagram language also accepts a `caption="…"` parameter, which
+/// becomes the diagram's `<figcaption>` (e.g. `` ```d2 caption="그림 1. 흐름." ``).
+///
 /// Mermaid and Typst ignore the format specifier. Rendered files go to
 /// `assets.dir` and their URLs use `assets.url`, so a site page's diagrams
 /// live under `assets/pages/` like its images.
 fn render_diagram_blocks(content: &str, slug: &str, assets: &AssetTarget<'_>) -> String {
-    use crate::d2::D2Format;
+    render_diagram_blocks_with(content, slug, assets, render_diagram_fence)
+}
+
+/// Render diagram fences, with the renderer of one fence injected so the
+/// fence handling can be tested without the D2, Mermaid, and Typst binaries.
+fn render_diagram_blocks_with<F>(
+    content: &str,
+    slug: &str,
+    assets: &AssetTarget<'_>,
+    mut render: F,
+) -> String
+where
+    F: FnMut(&str, &str, Option<&str>, usize, &str, &AssetTarget<'_>) -> String,
+{
     let mut counter = 0;
 
     FENCE_RE
         .replace_all(content, |caps: &regex::Captures| {
             let lang = &caps[1];
-            // caps[2] = optional format word; caps[3] = diagram source
-            let fmt_str = caps.get(2).map(|m| m.as_str()).unwrap_or("svg");
+            // caps[2] = the info string; caps[3] = diagram source
+            let Some(info) = parse_fence_info(&caps[2]) else {
+                // An info string the preprocessor does not own: the fence stays
+                // the code block it was.
+                return caps[0].to_string();
+            };
             let source = &caps[3];
             counter += 1;
 
-            match lang {
-                "d2" => {
-                    let format = D2Format::parse_format(fmt_str);
-                    match format {
-                        D2Format::Svg => render_themed_diagram(
-                            lang,
-                            source,
-                            slug,
-                            counter,
-                            assets,
-                            &D2_THEMES,
-                            |src, theme| crate::d2::render_d2(src, theme, None),
-                        ),
-                        _ if format.is_text_art() => render_d2_text(source, slug, counter, format),
-                        _ => {
-                            // Binary or download formats (png, gif, pdf, pptx)
-                            render_d2_binary(source, slug, counter, assets, format)
-                        }
-                    }
+            let rendered = render(lang, source, info.format.as_deref(), counter, slug, assets);
+            match info.caption {
+                Some(caption) if !is_render_fallback(&rendered) => {
+                    figure_with_caption(&rendered, &caption)
                 }
-                "mermaid" => render_themed_diagram(
+                _ => rendered,
+            }
+        })
+        .to_string()
+}
+
+/// Render one diagram fence: the language, its source, the optional format
+/// word, the diagram's number in the note, and the note's slug.
+fn render_diagram_fence(
+    lang: &str,
+    source: &str,
+    format: Option<&str>,
+    counter: usize,
+    slug: &str,
+    assets: &AssetTarget<'_>,
+) -> String {
+    use crate::d2::D2Format;
+    let fmt_str = format.unwrap_or("svg");
+
+    match lang {
+        "d2" => {
+            let format = D2Format::parse_format(fmt_str);
+            match format {
+                D2Format::Svg => render_themed_diagram(
                     lang,
                     source,
                     slug,
                     counter,
                     assets,
-                    &MERMAID_THEMES,
-                    |src, theme| crate::mermaid::render_mermaid(src, theme),
+                    &D2_THEMES,
+                    |src, theme| crate::d2::render_d2(src, theme, None),
                 ),
-                "typst" => render_single_diagram(lang, source, slug, counter, assets, |src| {
-                    crate::typst_render::render_typst(src)
-                }),
-                _ => caps[0].to_string(),
+                _ if format.is_text_art() => render_d2_text(source, slug, counter, format),
+                _ => {
+                    // Binary or download formats (png, gif, pdf, pptx)
+                    render_d2_binary(source, slug, counter, assets, format)
+                }
             }
-        })
-        .to_string()
+        }
+        "mermaid" => render_themed_diagram(
+            lang,
+            source,
+            slug,
+            counter,
+            assets,
+            &MERMAID_THEMES,
+            |src, theme| crate::mermaid::render_mermaid(src, theme),
+        ),
+        "typst" => render_single_diagram(lang, source, slug, counter, assets, |src| {
+            crate::typst_render::render_typst(src)
+        }),
+        _ => format!("```{lang}\n{source}```"),
+    }
+}
+
+/// Wrap a rendered diagram in a figure that carries the fence's caption.
+///
+/// The figure reuses the site's image-figure class, so one caption style
+/// covers images and diagrams.
+fn figure_with_caption(html: &str, caption: &str) -> String {
+    format!(
+        r#"<figure class="image-figure diagram-figure">{html}<figcaption>{}</figcaption></figure>"#,
+        html_escape(caption)
+    )
+}
+
+/// True when a diagram render fell back to the source code or an error
+/// comment. A caption belongs to a rendered diagram, not to that fallback.
+fn is_render_fallback(html: &str) -> bool {
+    html.starts_with("```") || html.starts_with("<!--")
 }
 
 /// Render a D2 diagram to a binary format (png, gif, pdf, pptx).
@@ -1078,6 +1178,140 @@ mod tests {
         let input = "```\nplain code\n```\n";
         let result = transform_outside_fences(input, |line| line.to_string());
         assert!(result.starts_with("```\n"));
+    }
+
+    #[test]
+    fn test_fence_info_reads_the_format_and_the_caption() {
+        let info = parse_fence_info(r#" svg caption="그림 1. 흐름.""#).expect("info parses");
+        assert_eq!(info.format.as_deref(), Some("svg"));
+        assert_eq!(info.caption.as_deref(), Some("그림 1. 흐름."));
+    }
+
+    #[test]
+    fn test_fence_info_reads_a_single_quoted_caption() {
+        let info =
+            parse_fence_info(r#" caption='그림 2. "현재 상태"의 역할.'"#).expect("info parses");
+        assert_eq!(info.format, None);
+        assert_eq!(
+            info.caption.as_deref(),
+            Some(r#"그림 2. "현재 상태"의 역할."#)
+        );
+    }
+
+    #[test]
+    fn test_fence_info_without_a_caption() {
+        let info = parse_fence_info(" png").expect("info parses");
+        assert_eq!(info.format.as_deref(), Some("png"));
+        assert_eq!(info.caption, None);
+    }
+
+    #[test]
+    fn test_fence_info_rejects_an_info_string_the_preprocessor_does_not_own() {
+        assert!(parse_fence_info(r#" title="diagram.svg""#).is_none());
+    }
+
+    /// A diagram renderer that echoes the source, so the fence handling can be
+    /// tested without the D2, Mermaid, and Typst binaries.
+    fn mock_render(
+        _lang: &str,
+        source: &str,
+        _format: Option<&str>,
+        _counter: usize,
+        _slug: &str,
+        _assets: &AssetTarget<'_>,
+    ) -> String {
+        format!(r#"<div class="diagram-container">{source}</div>"#)
+    }
+
+    #[test]
+    fn test_diagram_caption_wraps_the_rendered_diagram_in_a_figure() {
+        let content = "```d2 caption=\"그림 1. 요청 흐름.\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            result.contains(r#"<figure class="image-figure diagram-figure">"#),
+            "Expected a figure wrapper, got: {result}"
+        );
+        assert!(
+            result.contains("<figcaption>그림 1. 요청 흐름.</figcaption>"),
+            "Expected the caption in a figcaption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_diagram_without_a_caption_stays_a_bare_diagram() {
+        let content = "```d2\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            !result.contains("<figure"),
+            "Expected no figure wrapper, got: {result}"
+        );
+        assert!(
+            !result.contains("<figcaption>"),
+            "Expected no caption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_diagram_caption_is_html_escaped() {
+        let content = "```d2 caption='그림 3. <b>굵게</b> & \"인용\".'\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            !result.contains("<b>"),
+            "Expected the tags to be escaped, got: {result}"
+        );
+        assert!(
+            !result.contains("\"인용\""),
+            "Expected the quotes to be escaped, got: {result}"
+        );
+        assert!(
+            result.contains(&format!(
+                "<figcaption>{}</figcaption>",
+                html_escape("그림 3. <b>굵게</b> & \"인용\".")
+            )),
+            "Expected the escaped caption in a figcaption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_a_failed_diagram_keeps_its_code_block_and_its_caption_is_dropped() {
+        let content = "```d2 caption=\"그림 1. 흐름.\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            |_lang, source, _f, _c, _slug, _a| format!("```d2\n{source}```"),
+        );
+        assert!(
+            !result.contains("<figure"),
+            "Expected no figure wrapper around a fallback, got: {result}"
+        );
+        assert!(
+            result.contains("```d2"),
+            "Expected the source code block, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_a_fence_with_a_foreign_info_string_stays_a_code_block() {
+        let content = "```d2 title=\"diagram.svg\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert_eq!(result, content);
+    }
+
+    #[test]
+    fn test_the_format_word_reaches_the_renderer() {
+        let content = "```d2 png caption=\"그림 1. 흐름.\"\nClient -> Server\n```\n";
+        let mut seen = None;
+        render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            |_lang, source, format, _c, _slug, _a| {
+                seen = format.map(|word| word.to_string());
+                source.to_string()
+            },
+        );
+        assert_eq!(seen.as_deref(), Some("png"));
     }
 
     #[test]
