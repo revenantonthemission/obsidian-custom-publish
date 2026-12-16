@@ -15,7 +15,7 @@ import rehypeSlug from 'rehype-slug';
 import rehypeStringify from 'rehype-stringify';
 import path from 'node:path';
 import { EXIT, visit } from 'unist-util-visit';
-import type { Root, Element } from 'hast';
+import type { Root, Element, ElementContent, Text } from 'hast';
 import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
 import { rehypeHomeSections } from './home-sections';
@@ -227,6 +227,44 @@ function rehypeImageCaption() {
   };
 }
 
+/**
+ * Renders a caption's inline content. A caption arrives as plain text — an
+ * image's alt text, or a diagram fence's `caption` parameter — so math such as
+ * `$X_1$` needs its own pass to become typeset.
+ */
+const captionProcessor = unified()
+  .use(remarkParse)
+  .use(remarkMath)
+  .use(remarkRehype)
+  .use(rehypeKatex, { strict: false });
+
+/** The inline content of a caption, with its math rendered. */
+function captionContent(caption: string): ElementContent[] {
+  const rendered = captionProcessor.runSync(captionProcessor.parse(caption));
+  const paragraph = rendered.children[0];
+  if (paragraph?.type === 'element' && paragraph.tagName === 'p') return paragraph.children;
+  return [{ type: 'text', value: caption }];
+}
+
+/**
+ * Renders the inline content of every figure caption. Captions are plain-text
+ * carriers, so the markdown pipeline never sees them; this pass gives them the
+ * same math the body text gets.
+ */
+function rehypeCaptionContent() {
+  return (tree: Root) => {
+    visit(tree, 'element', (node: Element) => {
+      if (node.tagName !== 'figcaption') return;
+      // A caption that already carries markup keeps it; only plain text is
+      // rendered here.
+      if (node.children.some((child) => child.type !== 'text')) return;
+      const text = node.children.map((child) => (child as Text).value).join('');
+      if (!text.trim()) return;
+      node.children = captionContent(text);
+    });
+  };
+}
+
 function rehypeTableWrapper() {
   return (tree: Root) => {
     visit(tree, 'element', (node: Element, index, parent) => {
@@ -295,6 +333,7 @@ function createProcessor(homeSections: boolean) {
       .use(rehypeCodeFilename)
       .use(rehypeImageLoading)
       .use(rehypeImageCaption)
+      .use(rehypeCaptionContent)
       .use(rehypeTableWrapper)
       .use(rehypeKatex, { strict: false })
       .use(rehypeHomeSections, { enabled: homeSections })

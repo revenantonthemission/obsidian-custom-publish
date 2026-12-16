@@ -2,9 +2,9 @@
   "schemaVersion": 1,
   "result": "pass",
   "reviewSubjectSchemaVersion": 1,
-  "reviewSubjectDigest": "494dc4dfaa6f02521e9ef5c8624161c2d59c8e0bb8bb9c9ba6adaea0eb26956b",
+  "reviewSubjectDigest": "8078719ff88568940ce395d4e12949672e4e9e9b9751b68ca0fa8d0ccf987f7b",
   "reviewer": "조준희",
-  "reviewedAt": "2026-10-21T19:42:14.512Z",
+  "reviewedAt": "2026-12-17T01:31:30.222Z",
   "states": [
     {
       "route": "/resume",
