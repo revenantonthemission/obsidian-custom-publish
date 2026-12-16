@@ -74,6 +74,12 @@
   --c-selected-secondary-text: var(--c-text-secondary);
   --c-code-highlight: rgba(120, 120, 128, 0.06);
   --c-mark-fill: rgba(255, 149, 0, 0.2);
+  --c-hl-red: rgba(255, 59, 48, 0.2);
+  --c-hl-orange: rgba(255, 149, 0, 0.2);
+  --c-hl-yellow: rgba(255, 204, 0, 0.2);
+  --c-hl-green: rgba(52, 199, 89, 0.2);
+  --c-hl-blue: rgba(0, 122, 255, 0.2);
+  --c-hl-purple: rgba(175, 82, 222, 0.2);
 
   /* Typography: Apple text styles in rem, so the text-size setting scales them */
   --font-body:
@@ -184,6 +190,12 @@
     --shadow-float: 0 8px 32px rgba(0, 0, 0, 0.55);
     --c-selected-secondary-text: var(--c-text);
     --c-mark-fill: rgba(255, 159, 10, 0.28);
+    --c-hl-red: rgba(255, 69, 58, 0.24);
+    --c-hl-orange: rgba(255, 159, 10, 0.24);
+    --c-hl-yellow: rgba(255, 214, 10, 0.24);
+    --c-hl-green: rgba(48, 209, 88, 0.24);
+    --c-hl-blue: rgba(10, 132, 255, 0.24);
+    --c-hl-purple: rgba(191, 90, 242, 0.24);
   }
 }
 
@@ -230,6 +242,12 @@
   --shadow-float: 0 8px 32px rgba(0, 0, 0, 0.55);
   --c-selected-secondary-text: var(--c-text);
   --c-mark-fill: rgba(255, 159, 10, 0.28);
+  --c-hl-red: rgba(255, 69, 58, 0.24);
+  --c-hl-orange: rgba(255, 159, 10, 0.24);
+  --c-hl-yellow: rgba(255, 214, 10, 0.24);
+  --c-hl-green: rgba(48, 209, 88, 0.24);
+  --c-hl-blue: rgba(10, 132, 255, 0.24);
+  --c-hl-purple: rgba(191, 90, 242, 0.24);
 }
 
 /* Increased contrast strengthens separators to the control boundary (FR2.5).

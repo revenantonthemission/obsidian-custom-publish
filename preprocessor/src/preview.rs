@@ -1,9 +1,18 @@
+use regex::Regex;
+use std::sync::LazyLock;
+
 use crate::syntax::{
     BLOCK_REF_STRIP_RE, EMBED_OR_WIKILINK_RE, HTML_TAG_RE, INLINE_MARKDOWN_RE, MARKDOWN_LINK_RE,
     MULTI_SPACE_RE,
 };
-use crate::transform::strip_frontmatter;
+use crate::transform::{strip_frontmatter, strip_marker_prefixes};
 use crate::types::VaultIndex;
+
+/// Inline markdown delimiters except `==`, which is handled by
+/// `strip_marker_prefixes` so that recognized marker emojis are stripped
+/// together with their `==` delimiters (Contract 2).
+static INLINE_MARKDOWN_NO_EQ: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\*{1,2}|_{1,2}|`|~~)").unwrap());
 
 /// Build a slug→preview map for all posts.
 pub fn build_previews(index: &VaultIndex) -> serde_json::Value {
@@ -56,8 +65,11 @@ fn strip_markdown_for_preview(content: &str) -> String {
     let text = MARKDOWN_LINK_RE.replace_all(&text, "$1");
     // Strip HTML tags
     let text = HTML_TAG_RE.replace_all(&text, "");
-    // Strip inline markdown: **, *, `, ~~, ==
-    let text = INLINE_MARKDOWN_RE.replace_all(&text, "");
+    // Strip inline markdown except `==`. The `==…==` spans are handled by
+    // `strip_marker_prefixes`, which strips the recognized marker prefix
+    // and removes the `==` delimiters together (Contract 2).
+    let text = INLINE_MARKDOWN_NO_EQ.replace_all(&text, "");
+    let text = strip_marker_prefixes(&text);
     // Strip block references
     let text = BLOCK_REF_STRIP_RE.replace_all(&text, "");
     // Normalize whitespace
@@ -96,5 +108,31 @@ fn extract_first_sentence(text: &str) -> String {
         format!("{}...", &text[..last_space])
     } else {
         format!("{}...", truncated)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_markdown_for_preview_removes_marker_emoji_and_delimiters() {
+        let stripped = strip_markdown_for_preview("==🟢preview text==");
+        assert_eq!(stripped, "preview text");
+        assert!(!stripped.contains("🟢"));
+        assert!(!stripped.contains("=="));
+    }
+
+    #[test]
+    fn strip_markdown_for_preview_keeps_marker_only_body_literal() {
+        let stripped = strip_markdown_for_preview("==🔴==");
+        assert_eq!(stripped, "==🔴==");
+    }
+
+    #[test]
+    fn strip_markdown_for_preview_keeps_unrecognized_leading_emoji_literal() {
+        let stripped = strip_markdown_for_preview("==🍎text==");
+        assert_eq!(stripped, "🍎text");
+        assert!(!stripped.contains("=="));
     }
 }

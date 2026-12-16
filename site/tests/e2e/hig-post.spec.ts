@@ -346,6 +346,14 @@ test.describe('narrow widths (R-05)', () => {
     expect((await horizontalOverflow(page)).offenders).toEqual([]);
   });
 
+  test('a captioned diagram shows its caption', async ({ page }) => {
+    await gotoSettled(page, '/posts/post-with-diagrams');
+    const caption = page.locator('.post-content figure.diagram-figure figcaption');
+    await expect(caption).toHaveText('그림 1. 요청 처리 흐름.');
+    await expect(caption).toBeVisible();
+    expect((await horizontalOverflow(page)).offenders).toEqual([]);
+  });
+
   test('long identifiers and addresses wrap instead of overflowing', async ({ page }) => {
     await gotoSettled(page, CODE_POST);
     const paragraph = page.locator('.post-content p', { hasText: 'transform_outside_fences' });

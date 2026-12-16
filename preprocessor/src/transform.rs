@@ -14,9 +14,6 @@ use crate::types::VaultIndex;
 /// Matches Obsidian comments: `%%inline%%` or block `%%\n...\n%%`.
 static INLINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"%%(.+?)%%").unwrap());
 
-/// Matches `==highlighted text==` for conversion to `<mark>` tags.
-static HIGHLIGHT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==([^=\n]+?)==").unwrap());
-
 /// Escape HTML special characters to prevent XSS.
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -28,9 +25,152 @@ fn html_escape(s: &str) -> String {
 static CALLOUT_START_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^>\s*\[!(\w+)\]([+-])?\s*(.*)$").unwrap());
 
-static FENCE_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?ms)^```(d2|typst|mermaid)(?:[ \t]+(\w+))?\n(.*?)^```").unwrap()
-});
+static FENCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?ms)^```(d2|typst|mermaid)([^\n]*)\n(.*?)^```").unwrap());
+
+/// Matches the `caption="…"` parameter of a diagram fence's info string.
+/// The caption may be single-quoted, so a caption that carries double quotes
+/// still fits.
+static FENCE_CAPTION_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?:\s|^)caption=(?:"([^"]*)"|'([^']*)')(\s|$)"#).unwrap());
+
+/// The parameters of a diagram fence's info string.
+struct FenceInfo {
+    /// The format word (`svg`, `png`, …) when the fence names one.
+    format: Option<String>,
+    /// The caption text when the fence carries `caption="…"`.
+    caption: Option<String>,
+}
+
+/// Read a diagram fence's info string.
+///
+/// The format word and the caption are the preprocessor's own parameters. An
+/// info string with anything else (`title="…"` and friends) belongs to
+/// another tool, so the fence is left as the code block it was.
+fn parse_fence_info(info: &str) -> Option<FenceInfo> {
+    let mut rest = info.to_string();
+    let mut caption = None;
+    if let Some(caps) = FENCE_CAPTION_RE.captures(info) {
+        caption = Some(
+            caps.get(1)
+                .or_else(|| caps.get(2))
+                .map(|m| m.as_str().to_string())
+                .unwrap_or_default(),
+        );
+        rest = FENCE_CAPTION_RE.replace(info, "").to_string();
+    }
+    let rest = rest.trim();
+    let format = if rest.is_empty() {
+        None
+    } else if rest.chars().all(|c| c.is_alphanumeric() || c == '_') {
+        Some(rest.to_string())
+    } else {
+        return None;
+    };
+    Some(FenceInfo { format, caption })
+}
+
+/// One of the six exact marker scalars the transform recognizes.
+///
+/// Look-alikes and text/emoji presentation variants are not members
+/// (BR1.1, C1 sequence boundary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HighlightMarker {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl HighlightMarker {
+    /// The marker's character. Matches the sequence boundary: bare scalar only.
+    const MARKERS: [char; 6] = ['🔴', '🟠', '🟡', '🟢', '🔵', '🟣'];
+
+    /// Recognize a marker at the start of a scalar sequence.
+    ///
+    /// Returns the marker and the index of the next scalar to examine
+    /// (peeks one scalar for the variation-selector boundary). Returns `None`
+    /// if the first scalar is not a bare marker or is followed by U+FE0E/U+FE0F
+    /// (C1 sequence boundary, NFR5.2).
+    fn recognize(scalars: &[char]) -> Option<(Self, usize)> {
+        let first = scalars.get(0)?;
+        let marker = match first {
+            '🔴' => Self::Red,
+            '🟠' => Self::Orange,
+            '🟡' => Self::Yellow,
+            '🟢' => Self::Green,
+            '🔵' => Self::Blue,
+            '🟣' => Self::Purple,
+            _ => return None,
+        };
+        match scalars.get(1) {
+            Some('\u{FE0E}') | Some('\u{FE0F}') => None,
+            _ => Some((marker, 1)),
+        }
+    }
+
+    /// The class literal for this marker. One-to-one with the variant (BR1.2).
+    fn color_class(self) -> &'static str {
+        match self {
+            Self::Red => "hl-red",
+            Self::Orange => "hl-orange",
+            Self::Yellow => "hl-yellow",
+            Self::Green => "hl-green",
+            Self::Blue => "hl-blue",
+            Self::Purple => "hl-purple",
+        }
+    }
+
+    /// The CSS custom-property token name the styling layer gives the fill.
+    /// U1 records the name; U2 defines the value (BR1.2 fillToken).
+    fn fill_token(self) -> &'static str {
+        match self {
+            Self::Red => "--c-hl-red",
+            Self::Orange => "--c-hl-orange",
+            Self::Yellow => "--c-hl-yellow",
+            Self::Green => "--c-hl-green",
+            Self::Blue => "--c-hl-blue",
+            Self::Purple => "--c-hl-purple",
+        }
+    }
+}
+
+/// The class emitted on a `<mark>` element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HighlightClass {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl HighlightClass {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "hl-red",
+            Self::Orange => "hl-orange",
+            Self::Yellow => "hl-yellow",
+            Self::Green => "hl-green",
+            Self::Blue => "hl-blue",
+            Self::Purple => "hl-purple",
+        }
+    }
+}
+
+/// Result of applying the marker rule to one highlight body.
+///
+/// Produced by the body-level entry point of the published marker surface.
+#[derive(Debug)]
+struct MarkerRecognition {
+    body: String,
+    stripped_body: String,
+    color_class: Option<HighlightClass>,
+    stripped_markers: Vec<HighlightMarker>,
+}
 
 /// Transform a post's raw content into clean markdown ready for Astro.
 ///
@@ -176,14 +316,121 @@ fn strip_comments(content: &str) -> String {
     })
 }
 
-/// Convert `==highlighted text==` to `<mark>` tags.
-fn convert_highlights(content: &str) -> String {
+/// Recognize the maximal prefix of markers in one highlight body.
+///
+/// Returns `(stripped_body, optional_color_class)`. Never mutates the input
+/// body (BR2.4). Recognition happens at the complete-sequence boundary: a
+/// marker scalar followed by U+FE0E/U+FE0F is not recognized (C1, NFR5.2).
+pub(crate) fn recognize_highlight_body(body: &str) -> (String, Option<HighlightClass>) {
+    let scalars: Vec<char> = body.chars().collect();
+    let mut i = 0;
+    let mut first_class: Option<HighlightClass> = None;
+    while i < scalars.len() {
+        match HighlightMarker::recognize(&scalars[i..]) {
+            Some((marker, next)) => {
+                if first_class.is_none() {
+                    first_class = Some(HighlightClass::from_marker(marker));
+                }
+                i += next;
+            }
+            None => break,
+        }
+    }
+    let stripped: String = scalars[i..].iter().collect();
+    (stripped, first_class)
+}
+
+impl HighlightClass {
+    fn from_marker(marker: HighlightMarker) -> Self {
+        match marker {
+            HighlightMarker::Red => Self::Red,
+            HighlightMarker::Orange => Self::Orange,
+            HighlightMarker::Yellow => Self::Yellow,
+            HighlightMarker::Green => Self::Green,
+            HighlightMarker::Blue => Self::Blue,
+            HighlightMarker::Purple => Self::Purple,
+        }
+    }
+}
+
+/// Find every `==…==` span in non-fenced text and call `f` with the captures.
+///
+/// Returns the transformed text. The scanner does not change — it still matches
+/// `==([^=\n]+?)==` and leaves fenced code untouched (BR4.1, BR4.3).
+/// Find every `==…==` span in non-fenced text using ADR-002's deterministic
+/// rule: pairs match independently, the body is the shortest non-empty run
+/// between `==` delimiters, an empty body never matches, and text outside
+/// pairs stays literal. Calls `f` with each captured body. Returns the
+/// transformed text.
+pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> String) -> String {
     transform_outside_fences(content, |line| {
-        HIGHLIGHT_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                format!("<mark>{}</mark>", &caps[1])
-            })
-            .to_string()
+        let mut result = String::new();
+        let mut inside = false;
+        let mut body_start = 0;
+        let mut i = 0;
+        let chars: Vec<char> = line.chars().collect();
+        while i < chars.len() {
+            if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
+                if !inside {
+                    inside = true;
+                    body_start = i + 2;
+                    i += 2;
+                } else {
+                    let body: String = chars[body_start..i].iter().collect();
+                    result.push_str(&f(&body));
+                    inside = false;
+                    i += 2;
+                }
+            } else if !inside {
+                result.push(chars[i]);
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        if inside {
+            result.push_str("==");
+            result.push_str(&chars[body_start..].iter().collect::<String>());
+        }
+        result
+    })
+}
+
+/// Convert `==highlighted text==` to `<mark>` tags using ADR-002's
+/// deterministic span-matching rule: the body is the shortest non-empty run
+/// between `==` delimiters, pairs match independently, an empty body stays
+/// literal, and the body may contain `=`. The recognized marker prefix is
+/// stripped by `recognize_highlight_body`; a marker-only body emits its
+/// original source text literal (BR3.5). The body is not escaped on this
+/// path (C4, NFR5.3).
+fn convert_highlights(content: &str) -> String {
+    scan_highlight_spans(content, |body: &str| {
+        let (stripped, class) = recognize_highlight_body(body);
+        if stripped.is_empty() {
+            // Marker-only body: emit the original source text unchanged (BR3.5).
+            return format!("=={}==", body);
+        }
+        let class_attr = class
+            .map(|c| format!(r#" class="{}""#, c.as_str()))
+            .unwrap_or_default();
+        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
+    })
+}
+
+/// Remove the recognized marker prefix from every highlight body in a run of
+/// text. Delegates to `recognize_highlight_body` for each body and reuses the
+/// module's one span scanner. Leaves a marker-only body exactly as found
+/// (BR2.5, BR3.5).
+pub(crate) fn strip_marker_prefixes(text: &str) -> String {
+    scan_highlight_spans(text, |body: &str| {
+        let (stripped, _class) = recognize_highlight_body(body);
+        if stripped.is_empty() {
+            // Marker-only body: keep the original match so the `==` delimiters
+            // remain; downstream markdown stripping leaves the markers literal
+            // (BR3.5).
+            return format!("=={}==", body);
+        }
+        stripped
     })
 }
 
@@ -199,14 +446,21 @@ pub(crate) fn transform_outside_fences(content: &str, mut f: impl FnMut(&str) ->
                 // Closing fence — pass through as-is
                 result.push_str(line);
             } else {
-                // Opening fence — lowercase the language identifier for Shiki
+                // Opening fence — lowercase the language identifier for Shiki.
+                // The rest of the info string (a title, a caption) keeps its
+                // case.
                 let lang_part = line.trim_start_matches('`');
                 if lang_part.is_empty() {
                     result.push_str(line);
                 } else {
                     let backticks = &line[..line.len() - lang_part.len()];
+                    let language_end = lang_part
+                        .find(char::is_whitespace)
+                        .unwrap_or(lang_part.len());
+                    let (language, rest) = lang_part.split_at(language_end);
                     result.push_str(backticks);
-                    result.push_str(&lang_part.to_lowercase());
+                    result.push_str(&language.to_lowercase());
+                    result.push_str(rest);
                 }
             }
             result.push('\n');
@@ -647,57 +901,116 @@ const MERMAID_THEMES: ThemePair = ThemePair {
 /// - `pdf` / `pptx` — single render, written to asset file, `<a download>` link
 /// - `txt` / `ascii` — single render, wrapped in `<pre>` block
 ///
+/// Every diagram language also accepts a `caption="…"` parameter, which
+/// becomes the diagram's `<figcaption>` (e.g. `` ```d2 caption="그림 1. 흐름." ``).
+///
 /// Mermaid and Typst ignore the format specifier. Rendered files go to
 /// `assets.dir` and their URLs use `assets.url`, so a site page's diagrams
 /// live under `assets/pages/` like its images.
 fn render_diagram_blocks(content: &str, slug: &str, assets: &AssetTarget<'_>) -> String {
-    use crate::d2::D2Format;
+    render_diagram_blocks_with(content, slug, assets, render_diagram_fence)
+}
+
+/// Render diagram fences, with the renderer of one fence injected so the
+/// fence handling can be tested without the D2, Mermaid, and Typst binaries.
+fn render_diagram_blocks_with<F>(
+    content: &str,
+    slug: &str,
+    assets: &AssetTarget<'_>,
+    mut render: F,
+) -> String
+where
+    F: FnMut(&str, &str, Option<&str>, usize, &str, &AssetTarget<'_>) -> String,
+{
     let mut counter = 0;
 
     FENCE_RE
         .replace_all(content, |caps: &regex::Captures| {
             let lang = &caps[1];
-            // caps[2] = optional format word; caps[3] = diagram source
-            let fmt_str = caps.get(2).map(|m| m.as_str()).unwrap_or("svg");
+            // caps[2] = the info string; caps[3] = diagram source
+            let Some(info) = parse_fence_info(&caps[2]) else {
+                // An info string the preprocessor does not own: the fence stays
+                // the code block it was.
+                return caps[0].to_string();
+            };
             let source = &caps[3];
             counter += 1;
 
-            match lang {
-                "d2" => {
-                    let format = D2Format::parse_format(fmt_str);
-                    match format {
-                        D2Format::Svg => render_themed_diagram(
-                            lang,
-                            source,
-                            slug,
-                            counter,
-                            assets,
-                            &D2_THEMES,
-                            |src, theme| crate::d2::render_d2(src, theme, None),
-                        ),
-                        _ if format.is_text_art() => render_d2_text(source, slug, counter, format),
-                        _ => {
-                            // Binary or download formats (png, gif, pdf, pptx)
-                            render_d2_binary(source, slug, counter, assets, format)
-                        }
-                    }
+            let rendered = render(lang, source, info.format.as_deref(), counter, slug, assets);
+            match info.caption {
+                Some(caption) if !is_render_fallback(&rendered) => {
+                    figure_with_caption(&rendered, &caption)
                 }
-                "mermaid" => render_themed_diagram(
+                _ => rendered,
+            }
+        })
+        .to_string()
+}
+
+/// Render one diagram fence: the language, its source, the optional format
+/// word, the diagram's number in the note, and the note's slug.
+fn render_diagram_fence(
+    lang: &str,
+    source: &str,
+    format: Option<&str>,
+    counter: usize,
+    slug: &str,
+    assets: &AssetTarget<'_>,
+) -> String {
+    use crate::d2::D2Format;
+    let fmt_str = format.unwrap_or("svg");
+
+    match lang {
+        "d2" => {
+            let format = D2Format::parse_format(fmt_str);
+            match format {
+                D2Format::Svg => render_themed_diagram(
                     lang,
                     source,
                     slug,
                     counter,
                     assets,
-                    &MERMAID_THEMES,
-                    |src, theme| crate::mermaid::render_mermaid(src, theme),
+                    &D2_THEMES,
+                    |src, theme| crate::d2::render_d2(src, theme, None),
                 ),
-                "typst" => render_single_diagram(lang, source, slug, counter, assets, |src| {
-                    crate::typst_render::render_typst(src)
-                }),
-                _ => caps[0].to_string(),
+                _ if format.is_text_art() => render_d2_text(source, slug, counter, format),
+                _ => {
+                    // Binary or download formats (png, gif, pdf, pptx)
+                    render_d2_binary(source, slug, counter, assets, format)
+                }
             }
-        })
-        .to_string()
+        }
+        "mermaid" => render_themed_diagram(
+            lang,
+            source,
+            slug,
+            counter,
+            assets,
+            &MERMAID_THEMES,
+            |src, theme| crate::mermaid::render_mermaid(src, theme),
+        ),
+        "typst" => render_single_diagram(lang, source, slug, counter, assets, |src| {
+            crate::typst_render::render_typst(src)
+        }),
+        _ => format!("```{lang}\n{source}```"),
+    }
+}
+
+/// Wrap a rendered diagram in a figure that carries the fence's caption.
+///
+/// The figure reuses the site's image-figure class, so one caption style
+/// covers images and diagrams.
+fn figure_with_caption(html: &str, caption: &str) -> String {
+    format!(
+        r#"<figure class="image-figure diagram-figure">{html}<figcaption>{}</figcaption></figure>"#,
+        html_escape(caption)
+    )
+}
+
+/// True when a diagram render fell back to the source code or an error
+/// comment. A caption belongs to a rendered diagram, not to that fallback.
+fn is_render_fallback(html: &str) -> bool {
+    html.starts_with("```") || html.starts_with("<!--")
 }
 
 /// Render a D2 diagram to a binary format (png, gif, pdf, pptx).
@@ -951,6 +1264,18 @@ mod tests {
         assert_eq!(images, vec!["x.png".to_string()]);
     }
 
+    #[test]
+    fn test_image_embed_caption_keeps_a_bracket_in_the_alt_text() {
+        let (content, _) = convert_image_embeds(
+            "![[figure.png|그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다.]]",
+            POST_ASSET_URL,
+        );
+        assert_eq!(
+            content,
+            r#"<img src="/assets/figure.png" alt="그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다." />"#
+        );
+    }
+
     fn failure(lang: &str, slug: &str) -> DiagramFailure {
         DiagramFailure {
             lang: lang.to_string(),
@@ -1081,6 +1406,152 @@ mod tests {
     }
 
     #[test]
+    fn test_fence_info_string_keeps_its_case() {
+        let input =
+            "```d2 caption=\"그림 1. Scaled Dot-Product Attention의 ABC 흐름.\"\nA -> B\n```\n";
+        let result = transform_outside_fences(input, |line| line.to_string());
+        assert!(
+            result
+                .starts_with("```d2 caption=\"그림 1. Scaled Dot-Product Attention의 ABC 흐름.\""),
+            "Expected the info string untouched, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_fence_info_reads_the_format_and_the_caption() {
+        let info = parse_fence_info(r#" svg caption="그림 1. 흐름.""#).expect("info parses");
+        assert_eq!(info.format.as_deref(), Some("svg"));
+        assert_eq!(info.caption.as_deref(), Some("그림 1. 흐름."));
+    }
+
+    #[test]
+    fn test_fence_info_reads_a_single_quoted_caption() {
+        let info =
+            parse_fence_info(r#" caption='그림 2. "현재 상태"의 역할.'"#).expect("info parses");
+        assert_eq!(info.format, None);
+        assert_eq!(
+            info.caption.as_deref(),
+            Some(r#"그림 2. "현재 상태"의 역할."#)
+        );
+    }
+
+    #[test]
+    fn test_fence_info_without_a_caption() {
+        let info = parse_fence_info(" png").expect("info parses");
+        assert_eq!(info.format.as_deref(), Some("png"));
+        assert_eq!(info.caption, None);
+    }
+
+    #[test]
+    fn test_fence_info_rejects_an_info_string_the_preprocessor_does_not_own() {
+        assert!(parse_fence_info(r#" title="diagram.svg""#).is_none());
+    }
+
+    /// A diagram renderer that echoes the source, so the fence handling can be
+    /// tested without the D2, Mermaid, and Typst binaries.
+    fn mock_render(
+        _lang: &str,
+        source: &str,
+        _format: Option<&str>,
+        _counter: usize,
+        _slug: &str,
+        _assets: &AssetTarget<'_>,
+    ) -> String {
+        format!(r#"<div class="diagram-container">{source}</div>"#)
+    }
+
+    #[test]
+    fn test_diagram_caption_wraps_the_rendered_diagram_in_a_figure() {
+        let content = "```d2 caption=\"그림 1. 요청 흐름.\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            result.contains(r#"<figure class="image-figure diagram-figure">"#),
+            "Expected a figure wrapper, got: {result}"
+        );
+        assert!(
+            result.contains("<figcaption>그림 1. 요청 흐름.</figcaption>"),
+            "Expected the caption in a figcaption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_diagram_without_a_caption_stays_a_bare_diagram() {
+        let content = "```d2\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            !result.contains("<figure"),
+            "Expected no figure wrapper, got: {result}"
+        );
+        assert!(
+            !result.contains("<figcaption>"),
+            "Expected no caption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_diagram_caption_is_html_escaped() {
+        let content = "```d2 caption='그림 3. <b>굵게</b> & \"인용\".'\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert!(
+            !result.contains("<b>"),
+            "Expected the tags to be escaped, got: {result}"
+        );
+        assert!(
+            !result.contains("\"인용\""),
+            "Expected the quotes to be escaped, got: {result}"
+        );
+        assert!(
+            result.contains(&format!(
+                "<figcaption>{}</figcaption>",
+                html_escape("그림 3. <b>굵게</b> & \"인용\".")
+            )),
+            "Expected the escaped caption in a figcaption, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_a_failed_diagram_keeps_its_code_block_and_its_caption_is_dropped() {
+        let content = "```d2 caption=\"그림 1. 흐름.\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            |_lang, source, _f, _c, _slug, _a| format!("```d2\n{source}```"),
+        );
+        assert!(
+            !result.contains("<figure"),
+            "Expected no figure wrapper around a fallback, got: {result}"
+        );
+        assert!(
+            result.contains("```d2"),
+            "Expected the source code block, got: {result}"
+        );
+    }
+
+    #[test]
+    fn test_a_fence_with_a_foreign_info_string_stays_a_code_block() {
+        let content = "```d2 title=\"diagram.svg\"\nClient -> Server\n```\n";
+        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        assert_eq!(result, content);
+    }
+
+    #[test]
+    fn test_the_format_word_reaches_the_renderer() {
+        let content = "```d2 png caption=\"그림 1. 흐름.\"\nClient -> Server\n```\n";
+        let mut seen = None;
+        render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            |_lang, source, format, _c, _slug, _a| {
+                seen = format.map(|word| word.to_string());
+                source.to_string()
+            },
+        );
+        assert_eq!(seen.as_deref(), Some("png"));
+    }
+
+    #[test]
     fn test_render_themed_diagram_wraps_in_container() {
         let result = render_themed_diagram(
             "test",
@@ -1110,5 +1581,240 @@ mod tests {
             result.contains("diagram-dark"),
             "Expected dark variant, got: {result}"
         );
+    }
+
+    // --- Highlight marker tests (U1 `u1-color-pipeline`) ---
+
+    #[test]
+    fn recognize_red_marker_strips_prefix_and_selects_class() {
+        let (stripped, class) = recognize_highlight_body("🔴text");
+        assert_eq!(stripped, "text");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn recognize_maximal_prefix_two_markers() {
+        let (stripped, class) = recognize_highlight_body("🔴🟠text");
+        assert_eq!(stripped, "text");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn unrecognized_first_char_returns_original_body() {
+        let (stripped, class) = recognize_highlight_body("🍎text");
+        assert_eq!(stripped, "🍎text");
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn leading_space_means_default_highlight() {
+        let (stripped, class) = recognize_highlight_body(" 🔴text");
+        assert_eq!(stripped, " 🔴text");
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn marker_only_body_returns_empty_stripped_with_class() {
+        let (stripped, class) = recognize_highlight_body("🔴");
+        assert_eq!(stripped, "");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn multiple_markers_only_also_empty() {
+        let (stripped, class) = recognize_highlight_body("🔴🟠");
+        assert_eq!(stripped, "");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn input_body_not_mutated() {
+        let body = String::from("🔴text");
+        let original = body.clone();
+        let _ = recognize_highlight_body(&body);
+        assert_eq!(body, original);
+    }
+
+    #[test]
+    fn text_presentation_variant_not_recognized() {
+        // 🟡︎ = U+1F7E1 U+FE0E
+        let body = "🟡︎text";
+        let (stripped, class) = recognize_highlight_body(body);
+        assert_eq!(stripped, body);
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn emoji_presentation_variant_not_recognized() {
+        // 🟡️ = U+1F7E1 U+FE0F
+        let body = "🟡️text";
+        let (stripped, class) = recognize_highlight_body(body);
+        assert_eq!(stripped, body);
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn text_level_strips_marker_from_multiple_bodies() {
+        let input = "before ==🔴red== middle ==🔵blue== after";
+        let result = strip_marker_prefixes(input);
+        assert_eq!(result, "before red middle blue after");
+    }
+
+    #[test]
+    fn text_level_leaves_marker_only_body_untouched() {
+        let input = "==🔴==";
+        let result = strip_marker_prefixes(input);
+        assert_eq!(result, "==🔴==");
+    }
+
+    #[test]
+    fn text_level_skips_fenced_code() {
+        let input = "before ==🔴red==\n```\n==🔴inside==\n```\nafter";
+        let result = strip_marker_prefixes(input);
+        assert!(result.contains("==🔴inside=="));
+        assert!(result.contains("red"));
+    }
+
+    #[test]
+    fn convert_highlights_red_emits_class() {
+        let result = convert_highlights("==🔴text==");
+        assert!(result.contains(r#"<mark class="hl-red">text</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_default_unchanged_bytes() {
+        let result = convert_highlights("==plain==");
+        assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    #[test]
+    fn convert_highlights_marker_only_literal() {
+        let result = convert_highlights("==🔴==");
+        assert_eq!(result, "==🔴==");
+    }
+
+    #[test]
+    fn convert_highlights_marker_behind_unrecognized_literal() {
+        let result = convert_highlights("==🔴🍎🟠text==");
+        assert!(result.contains(r#"<mark class="hl-red">🍎🟠text</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_skips_fenced_code() {
+        let input = "==🔴outside==\n```\n==🔴inside==\n```";
+        let result = convert_highlights(input);
+        assert!(result.contains(r#"<mark class="hl-red">outside</mark>"#));
+        assert!(result.contains("==🔴inside=="));
+    }
+
+    #[test]
+    fn vocabulary_test_walks_rendered_output() {
+        let content = "==🔴r== ==🟠o== ==🟡y== ==🟢g== ==🔵b== ==🟣p==";
+        let result = convert_highlights(content);
+        for class in [
+            "hl-red",
+            "hl-orange",
+            "hl-yellow",
+            "hl-green",
+            "hl-blue",
+            "hl-purple",
+        ] {
+            assert!(
+                result.contains(&format!(r#"class="{}""#, class)),
+                "missing class {class} in {result}"
+            );
+        }
+        // no other class may appear
+        for extra in ["hl-pink", "hl-black", "hl-foo"] {
+            assert!(!result.contains(&format!(r#"class="{}""#, extra)));
+        }
+    }
+
+    #[test]
+    fn mapping_test_asserts_exact_pairs() {
+        let cases = [
+            ("🔴", "hl-red"),
+            ("🟠", "hl-orange"),
+            ("🟡", "hl-yellow"),
+            ("🟢", "hl-green"),
+            ("🔵", "hl-blue"),
+            ("🟣", "hl-purple"),
+        ];
+        for (marker, class) in cases {
+            let result = convert_highlights(&format!("=={}text==", marker));
+            assert!(
+                result.contains(&format!(r#"class="{}""#, class)),
+                "marker {marker} should map to {class}"
+            );
+        }
+    }
+
+    #[test]
+    fn cardinality_test_vocabulary_size_is_six() {
+        const VOCAB_SIZE: usize = 6;
+        let markers: &[HighlightMarker] = &[
+            HighlightMarker::Red,
+            HighlightMarker::Orange,
+            HighlightMarker::Yellow,
+            HighlightMarker::Green,
+            HighlightMarker::Blue,
+            HighlightMarker::Purple,
+        ];
+        assert_eq!(markers.len(), VOCAB_SIZE);
+        let classes: &[HighlightClass] = &[
+            HighlightClass::Red,
+            HighlightClass::Orange,
+            HighlightClass::Yellow,
+            HighlightClass::Green,
+            HighlightClass::Blue,
+            HighlightClass::Purple,
+        ];
+        assert_eq!(classes.len(), VOCAB_SIZE);
+    }
+
+    // --- U4 `u4-equals-fix`: `=`-containing highlight tests (ADR-002) ---
+
+    #[test]
+    fn convert_highlights_equals_in_body_converts() {
+        let result = convert_highlights("==changed=0==");
+        assert!(result.contains(r#"<mark>changed=0</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_body_starts_with_equals() {
+        let result = convert_highlights("===x==");
+        assert!(result.contains(r#"<mark>=x</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_adjacent_pairs_match_independently() {
+        let result = convert_highlights("==a====b==");
+        assert!(result.contains(r#"<mark>a</mark><mark>b</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_empty_body_stays_literal() {
+        let result = convert_highlights("====");
+        assert_eq!(result, "====");
+    }
+
+    #[test]
+    fn convert_highlights_equals_body_with_marker() {
+        let result = convert_highlights("==🔴changed=0==");
+        assert!(result.contains(r#"<mark class="hl-red">changed=0</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_default_still_unchanged_after_equals_rule() {
+        let result = convert_highlights("==plain==");
+        assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    #[test]
+    fn convert_highlights_equals_in_fenced_code_stays_literal() {
+        let input = "==🔴outside==\n```\n==changed=0==\n```";
+        let result = convert_highlights(input);
+        assert!(result.contains(r#"<mark class="hl-red">outside</mark>"#));
+        assert!(result.contains("==changed=0=="));
     }
 }

@@ -10,7 +10,7 @@ published: 2025-07-10
 
 A D2 diagram:
 
-```d2
+```d2 caption="그림 1. 요청 처리 흐름."
 direction: right
 Client -> Server: Request
 Server -> Database: Query

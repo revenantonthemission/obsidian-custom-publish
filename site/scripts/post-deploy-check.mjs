@@ -187,8 +187,8 @@ export function latestMergeCommit() {
   }
 }
 
-export function autoRecover({ runImpl = run, mergeCommit = null } = {}) {
-  const sha = mergeCommit ?? latestMergeCommit();
+export function autoRecover({ runImpl = run, mergeCommit = '' } = {}) {
+  const sha = mergeCommit || latestMergeCommit();
   if (!sha) return { attempted: false, reason: '되돌릴 병합 커밋을 찾지 못함' };
   runImpl('git', ['revert', '-m', '1', '--no-edit', sha]);
   runImpl('just', ['deploy-no-check']);
