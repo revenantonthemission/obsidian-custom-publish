@@ -29,3 +29,27 @@ Text after block comment.
 ## Mixed
 
 ==highlighted== and %%hidden%% on the same line.
+
+## Markers
+
+==🔴red highlight==
+
+==🟠orange highlight==
+
+==🟡yellow highlight==
+
+==🟢green highlight==
+
+==🔵blue highlight==
+
+==🟣purple highlight==
+
+## Equals
+
+==changed=0==
+
+===x==
+
+==a====b==
+
+====

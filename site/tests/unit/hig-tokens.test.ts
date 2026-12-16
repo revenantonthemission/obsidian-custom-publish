@@ -2,7 +2,7 @@
 // recomputed from site/src/styles/tokens.css on every run so a token edit that
 // breaks a pair fails here, before any browser check. Includes the mockups
 // review fixes R-01 (code panel) and R-02 (non-text on the regular glass bar).
-import { readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, test } from 'vitest';
 
@@ -19,6 +19,38 @@ type Rgba = readonly [number, number, number, number];
 const TEXT_MIN = 4.5;
 const NON_TEXT_MIN = 3;
 const HUES = ['blue', 'green', 'orange', 'red', 'purple', 'gray'] as const;
+const HL_CLASSES = [
+  'hl-red',
+  'hl-orange',
+  'hl-yellow',
+  'hl-green',
+  'hl-blue',
+  'hl-purple',
+] as const;
+const HL_FILL_TOKENS = [
+  '--c-hl-red',
+  '--c-hl-orange',
+  '--c-hl-yellow',
+  '--c-hl-green',
+  '--c-hl-blue',
+  '--c-hl-purple',
+] as const;
+const HL_LIGHT_VALUES: Record<(typeof HL_FILL_TOKENS)[number], string> = {
+  '--c-hl-red': 'rgba(255, 59, 48, 0.2)',
+  '--c-hl-orange': 'rgba(255, 149, 0, 0.2)',
+  '--c-hl-yellow': 'rgba(255, 204, 0, 0.2)',
+  '--c-hl-green': 'rgba(52, 199, 89, 0.2)',
+  '--c-hl-blue': 'rgba(0, 122, 255, 0.2)',
+  '--c-hl-purple': 'rgba(175, 82, 222, 0.2)',
+};
+const HL_DARK_VALUES: Record<(typeof HL_FILL_TOKENS)[number], string> = {
+  '--c-hl-red': 'rgba(255, 69, 58, 0.24)',
+  '--c-hl-orange': 'rgba(255, 159, 10, 0.24)',
+  '--c-hl-yellow': 'rgba(255, 214, 10, 0.24)',
+  '--c-hl-green': 'rgba(48, 209, 88, 0.24)',
+  '--c-hl-blue': 'rgba(10, 132, 255, 0.24)',
+  '--c-hl-purple': 'rgba(191, 90, 242, 0.24)',
+};
 
 /** Every color token design-system-mapping.md defines, plus the review fixes. */
 const COLOR_TOKENS = [
@@ -47,6 +79,7 @@ const COLOR_TOKENS = [
   '--c-selected-secondary-text',
   '--c-code-highlight',
   '--c-mark-fill',
+  ...HL_FILL_TOKENS,
   ...HUES.flatMap((hue) => [`--c-${hue}`, `--c-${hue}-text`]),
 ] as const;
 
@@ -116,7 +149,7 @@ function readBlock(css: string, opener: string): string {
 function declarations(block: string): Map<string, string> {
   const map = new Map<string, string>();
   const withoutComments = block.replace(/\/\*[\s\S]*?\*\//g, '');
-  for (const match of withoutComments.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)) {
+  for (const match of withoutComments.matchAll(/(--[a-z0-9-]+|[a-z][a-z0-9-]*)\s*:\s*([^;]+);/g)) {
     map.set(match[1]!, match[2]!.trim().replace(/\s+/g, ' '));
   }
   return map;
@@ -547,3 +580,264 @@ function highlightLinkTokens(): { rest: string; hover: string } {
   }
   return { rest, hover };
 }
+
+const HIGHLIGHT_PATH = resolve(STYLES_DIR, 'highlight.css');
+const CONTENT_ROOT = resolve(SITE_ROOT, '..', 'content');
+const BASE_HIGHLIGHT_SELECTORS = [
+  '.post-content mark',
+  '.post-content mark a',
+  '.post-content mark a:hover',
+] as const;
+const EXPECTED_ADDED_SELECTORS = [
+  '.site-page-content mark',
+  '.site-page-content mark a',
+  '.site-page-content mark a:hover',
+  ...HL_CLASSES.flatMap((name) => [
+    `.post-content mark.${name}`,
+    `.site-page-content mark.${name}`,
+  ]),
+] as const;
+
+function highlightRules(): { selectors: string[]; body: string }[] {
+  return rules(readFileSync(HIGHLIGHT_PATH, 'utf8'));
+}
+
+function ruleFor(
+  css: string,
+  selector: string
+): { body: string; declarations: Map<string, string> } {
+  const matches = rules(css).filter(
+    (rule) => rule.selectors.length === 1 && rule.selectors[0] === selector
+  );
+  if (matches.length !== 1) {
+    throw new Error(`expected one rule for ${selector}, found ${matches.length}`);
+  }
+  return { body: matches[0]!.body, declarations: declarations(matches[0]!.body) };
+}
+
+function highlightGrounds(tokens: Map<string, string>): Record<string, Rgba> {
+  const page = color(tokens, '--c-bg');
+  const mix = Number.parseFloat(resolveValue(tokens, '--c-callout-mix')) / 100;
+  return {
+    '--c-bg': page,
+    '--c-bg-grouped': color(tokens, '--c-bg-grouped'),
+    '--c-surface': color(tokens, '--c-surface'),
+    '--c-surface-2': color(tokens, '--c-surface-2'),
+    ...Object.fromEntries(
+      HUES.map((hue) => {
+        const base = color(tokens, `--c-${hue}`);
+        return [`${hue} callout`, composite([base[0], base[1], base[2], mix], page)];
+      })
+    ),
+  };
+}
+
+function markdownFiles(dir: string): string[] {
+  if (!existsSync(dir)) throw new Error(`${dir} does not exist`);
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = resolve(dir, entry.name);
+    if (entry.isDirectory()) files.push(...markdownFiles(path));
+    else if (entry.isFile() && entry.name.endsWith('.md')) files.push(path);
+  }
+  return files;
+}
+
+describe('highlight fill tokens and rules (BR6.1–BR6.8)', () => {
+  const tokens = loadTokens();
+  const byScheme: Record<Scheme, Map<string, string>> = { light: tokens.light, dark: tokens.dark };
+  const highlightCss = readFileSync(HIGHLIGHT_PATH, 'utf8');
+
+  test('defines the six highlight fill tokens in every theme block, with matching dark blocks', () => {
+    for (const token of HL_FILL_TOKENS) {
+      expect(tokens.light.has(token), token).toBe(true);
+      expect(resolveValue(tokens.dark, token), token).toBe(
+        resolveValue(tokens.darkByAttribute, token)
+      );
+    }
+  });
+
+  test('every highlight fill is a pinned rgba literal in all three theme blocks', () => {
+    for (const token of HL_FILL_TOKENS) {
+      expect(tokens.light.get(token), token).toBe(HL_LIGHT_VALUES[token]);
+      expect(resolveValue(tokens.dark, token), token).toBe(HL_DARK_VALUES[token]);
+      expect(resolveValue(tokens.darkByAttribute, token), token).toBe(HL_DARK_VALUES[token]);
+      for (const value of [
+        tokens.light.get(token),
+        resolveValue(tokens.dark, token),
+        resolveValue(tokens.darkByAttribute, token),
+      ]) {
+        expect(value, token).toMatch(/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*[\d.]+\s*\)$/);
+        expect(value, token).not.toMatch(/calc\(|env\(|color-mix\(/);
+      }
+    }
+  });
+
+  test('every highlight fill carries body text at 4.5:1 over all ten grounds in both themes', () => {
+    const pairs = SCHEMES.flatMap((scheme) => {
+      const map = byScheme[scheme];
+      const grounds = highlightGrounds(map);
+      return HL_FILL_TOKENS.flatMap((fill) =>
+        Object.entries(grounds).map(([ground, rgba]) => ({
+          label: `${scheme} --c-text on ${fill} over ${ground}`,
+          ratio: contrast(color(map, '--c-text'), composite(color(map, fill), rgba)),
+          minimum: TEXT_MIN,
+        }))
+      );
+    });
+    expect(pairs).toHaveLength(120);
+    expect(failures(pairs)).toEqual([]);
+  });
+
+  test('every highlight fill carries the rule-layer link color at 4.5:1 over all ten grounds in both themes', () => {
+    const link = highlightLinkTokens();
+    expect(link.rest).toBe('--c-tint-hover');
+    const pairs = SCHEMES.flatMap((scheme) => {
+      const map = byScheme[scheme];
+      const grounds = highlightGrounds(map);
+      return HL_FILL_TOKENS.flatMap((fill) =>
+        Object.entries(grounds).map(([ground, rgba]) => ({
+          label: `${scheme} ${link.rest} on ${fill} over ${ground}`,
+          ratio: contrast(color(map, link.rest), composite(color(map, fill), rgba)),
+          minimum: TEXT_MIN,
+        }))
+      );
+    });
+    expect(pairs).toHaveLength(120);
+    expect(failures(pairs)).toEqual([]);
+  });
+
+  test('maps every highlight class one-to-one to exactly one fill token in both containers', () => {
+    const classTokens = new Map<string, string>();
+    for (const name of HL_CLASSES) {
+      const token = `--c-hl-${name.slice(3)}`;
+      classTokens.set(name, token);
+      for (const container of ['post-content', 'site-page-content']) {
+        const rule = ruleFor(highlightCss, `.${container} mark.${name}`);
+        expect(Array.from(rule.declarations.entries()), `${container} ${name}`).toEqual([
+          ['background-color', `var(${token})`],
+        ]);
+      }
+    }
+    expect(classTokens.size).toBe(HL_CLASSES.length);
+    for (const token of HL_FILL_TOKENS) {
+      expect([...classTokens.entries()].filter(([, value]) => value === token)).toHaveLength(1);
+    }
+  });
+
+  test('mirrors the post rules onto the site page and scopes every selector to a reading container', () => {
+    const parsed = highlightRules();
+    expect(parsed).toHaveLength(18);
+    for (const rule of parsed) {
+      expect(rule.selectors).toHaveLength(1);
+      expect(rule.selectors[0]).toMatch(/^\.(post-content|site-page-content)\b/);
+    }
+    for (const [post, site] of [
+      ['.post-content mark', '.site-page-content mark'],
+      ['.post-content mark a', '.site-page-content mark a'],
+      ['.post-content mark a:hover', '.site-page-content mark a:hover'],
+    ]) {
+      const postRule = ruleFor(highlightCss, post);
+      const siteRule = ruleFor(highlightCss, site);
+      expect(Array.from(siteRule.declarations.entries()), site).toEqual(
+        Array.from(postRule.declarations.entries())
+      );
+    }
+  });
+
+  test('keeps the post-surface default mark, link and hover rules unchanged', () => {
+    expect(Array.from(ruleFor(highlightCss, '.post-content mark').declarations.entries())).toEqual([
+      ['padding', '0.1em 0.2em'],
+      ['border-radius', '2px'],
+      ['background', 'var(--c-mark-fill)'],
+      ['color', 'inherit'],
+    ]);
+    expect(
+      Array.from(ruleFor(highlightCss, '.post-content mark a').declarations.entries())
+    ).toEqual([
+      ['color', 'var(--c-tint-hover)'],
+      ['text-decoration', 'underline'],
+      ['text-decoration-thickness', 'from-font'],
+      ['text-underline-offset', '0.18em'],
+    ]);
+    expect(
+      Array.from(ruleFor(highlightCss, '.post-content mark a:hover').declarations.entries())
+    ).toEqual([['text-decoration-thickness', '2px']]);
+    expect(tokens.light.get('--c-mark-fill')).toBe('rgba(255, 149, 0, 0.2)');
+    expect(resolveValue(tokens.dark, '--c-mark-fill')).toBe('rgba(255, 159, 10, 0.28)');
+    expect(resolveValue(tokens.darkByAttribute, '--c-mark-fill')).toBe('rgba(255, 159, 10, 0.28)');
+  });
+
+  test('keeps the underline, AA link color and hover thickness in both containers', () => {
+    for (const container of ['post-content', 'site-page-content']) {
+      expect(
+        Array.from(ruleFor(highlightCss, `.${container} mark a`).declarations.entries()),
+        container
+      ).toEqual([
+        ['color', 'var(--c-tint-hover)'],
+        ['text-decoration', 'underline'],
+        ['text-decoration-thickness', 'from-font'],
+        ['text-underline-offset', '0.18em'],
+      ]);
+      expect(
+        Array.from(ruleFor(highlightCss, `.${container} mark a:hover`).declarations.entries()),
+        container
+      ).toEqual([['text-decoration-thickness', '2px']]);
+    }
+  });
+
+  test('uses only the declared literal vocabulary in this unit’s rule and token additions', () => {
+    const added = highlightRules().filter(
+      (rule) => !(BASE_HIGHLIGHT_SELECTORS as readonly string[]).includes(rule.selectors[0]!)
+    );
+    expect(added.map((rule) => rule.selectors[0]).sort()).toEqual(
+      [...EXPECTED_ADDED_SELECTORS].sort()
+    );
+    const allowedVariables = new Set<string>([
+      ...HL_FILL_TOKENS,
+      '--c-mark-fill',
+      '--c-tint-hover',
+    ]);
+    for (const rule of added) {
+      const selector = rule.selectors[0]!;
+      expect(selector).not.toMatch(/\[|:is\(|:where\(/);
+      expect(Array.from(declarations(rule.body).keys())).not.toContain('style');
+      for (const match of rule.body.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+        expect(allowedVariables.has(match[1]!), `${selector}: ${match[1]}`).toBe(true);
+      }
+    }
+    const tokenCss = readFileSync(TOKENS_PATH, 'utf8');
+    const tokenDeclarations = [...tokenCss.matchAll(/(--c-hl-[a-z]+)\s*:\s*([^;]+);/g)].map(
+      (match) => ({ token: match[1]!, value: match[2]!.trim() })
+    );
+    expect(tokenDeclarations).toHaveLength(18);
+    for (const token of HL_FILL_TOKENS) {
+      expect(tokenDeclarations.filter(({ token: name }) => name === token)).toHaveLength(3);
+    }
+    for (const { value } of tokenDeclarations) {
+      expect(value).toMatch(/^rgba?\(\s*\d+\s*,\s*\d+\s*,\s*\d+\s*,\s*[\d.]+\s*\)$/);
+    }
+  });
+
+  test('fails closed when the built content does not carry exactly the six highlight classes', () => {
+    const classes = new Set<string>();
+    for (const path of [
+      ...markdownFiles(resolve(CONTENT_ROOT, 'posts')),
+      ...markdownFiles(resolve(CONTENT_ROOT, 'pages')),
+    ]) {
+      const content = readFileSync(path, 'utf8');
+      for (const match of content.matchAll(/class\s*=\s*["']([^"']*)["']/g)) {
+        for (const name of match[1]!.split(/\s+/)) {
+          if (name.startsWith('hl-')) classes.add(name);
+        }
+      }
+    }
+    expect([...classes].sort()).toEqual([...HL_CLASSES].sort());
+    for (const name of classes) {
+      for (const container of ['post-content', 'site-page-content']) {
+        expect(() => ruleFor(highlightCss, `.${container} mark.${name}`)).not.toThrow();
+      }
+      expect(tokens.light.has(`--c-hl-${name.slice(3)}`), name).toBe(true);
+    }
+  });
+});
