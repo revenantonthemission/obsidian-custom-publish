@@ -1,9 +1,16 @@
-/* Highlights (==text==) in posts and in the homepage note (NFR1-b; review
- * findings R-12 and R-17). PostLayout.astro and pages/index.astro both import
- * this sheet, so the homepage note no longer falls back to the browser's
+/* Highlights (==text==) in posts and site pages (NFR1-b; review findings R-12
+ * and R-17). PostLayout.astro and pages/[slug].astro both import this sheet,
+ * so every published surface uses the site's fill instead of the browser's
  * yellow mark. An imported stylesheet is global, which the set:html content
- * of both pages needs. */
+ * of both routes needs. */
 .post-content mark {
+  padding: 0.1em 0.2em;
+  border-radius: 2px;
+  background: var(--c-mark-fill);
+  color: inherit;
+}
+
+.site-page-content mark {
   padding: 0.1em 0.2em;
   border-radius: 2px;
   background: var(--c-mark-fill);
@@ -22,7 +29,66 @@
   text-underline-offset: 0.18em;
 }
 
+.site-page-content mark a {
+  color: var(--c-tint-hover);
+  text-decoration: underline;
+  text-decoration-thickness: from-font;
+  text-underline-offset: 0.18em;
+}
+
 /* The color already is the hover color, so hover thickens the underline instead. */
 .post-content mark a:hover {
   text-decoration-thickness: 2px;
+}
+
+.site-page-content mark a:hover {
+  text-decoration-thickness: 2px;
+}
+
+.post-content mark.hl-red {
+  background-color: var(--c-hl-red);
+}
+
+.site-page-content mark.hl-red {
+  background-color: var(--c-hl-red);
+}
+
+.post-content mark.hl-orange {
+  background-color: var(--c-hl-orange);
+}
+
+.site-page-content mark.hl-orange {
+  background-color: var(--c-hl-orange);
+}
+
+.post-content mark.hl-yellow {
+  background-color: var(--c-hl-yellow);
+}
+
+.site-page-content mark.hl-yellow {
+  background-color: var(--c-hl-yellow);
+}
+
+.post-content mark.hl-green {
+  background-color: var(--c-hl-green);
+}
+
+.site-page-content mark.hl-green {
+  background-color: var(--c-hl-green);
+}
+
+.post-content mark.hl-blue {
+  background-color: var(--c-hl-blue);
+}
+
+.site-page-content mark.hl-blue {
+  background-color: var(--c-hl-blue);
+}
+
+.post-content mark.hl-purple {
+  background-color: var(--c-hl-purple);
+}
+
+.site-page-content mark.hl-purple {
+  background-color: var(--c-hl-purple);
 }

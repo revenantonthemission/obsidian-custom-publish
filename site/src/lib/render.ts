@@ -15,7 +15,7 @@ import rehypeSlug from 'rehype-slug';
 import rehypeStringify from 'rehype-stringify';
 import path from 'node:path';
 import { EXIT, visit } from 'unist-util-visit';
-import type { Root, Element, ElementContent } from 'hast';
+import type { Root, Element, ElementContent, Text } from 'hast';
 import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
 import { rehypeHomeSections } from './home-sections';
@@ -258,7 +258,7 @@ function rehypeCaptionContent() {
       // A caption that already carries markup keeps it; only plain text is
       // rendered here.
       if (node.children.some((child) => child.type !== 'text')) return;
-      const text = node.children.map((child) => child.value).join('');
+      const text = node.children.map((child) => (child as Text).value).join('');
       if (!text.trim()) return;
       node.children = captionContent(text);
     });

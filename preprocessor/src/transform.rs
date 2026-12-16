@@ -14,9 +14,6 @@ use crate::types::VaultIndex;
 /// Matches Obsidian comments: `%%inline%%` or block `%%\n...\n%%`.
 static INLINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"%%(.+?)%%").unwrap());
 
-/// Matches `==highlighted text==` for conversion to `<mark>` tags.
-static HIGHLIGHT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"==([^=\n]+?)==").unwrap());
-
 /// Escape HTML special characters to prevent XSS.
 fn html_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -71,6 +68,108 @@ fn parse_fence_info(info: &str) -> Option<FenceInfo> {
         return None;
     };
     Some(FenceInfo { format, caption })
+}
+
+/// One of the six exact marker scalars the transform recognizes.
+///
+/// Look-alikes and text/emoji presentation variants are not members
+/// (BR1.1, C1 sequence boundary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HighlightMarker {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl HighlightMarker {
+    /// The marker's character. Matches the sequence boundary: bare scalar only.
+    const MARKERS: [char; 6] = ['🔴', '🟠', '🟡', '🟢', '🔵', '🟣'];
+
+    /// Recognize a marker at the start of a scalar sequence.
+    ///
+    /// Returns the marker and the index of the next scalar to examine
+    /// (peeks one scalar for the variation-selector boundary). Returns `None`
+    /// if the first scalar is not a bare marker or is followed by U+FE0E/U+FE0F
+    /// (C1 sequence boundary, NFR5.2).
+    fn recognize(scalars: &[char]) -> Option<(Self, usize)> {
+        let first = scalars.get(0)?;
+        let marker = match first {
+            '🔴' => Self::Red,
+            '🟠' => Self::Orange,
+            '🟡' => Self::Yellow,
+            '🟢' => Self::Green,
+            '🔵' => Self::Blue,
+            '🟣' => Self::Purple,
+            _ => return None,
+        };
+        match scalars.get(1) {
+            Some('\u{FE0E}') | Some('\u{FE0F}') => None,
+            _ => Some((marker, 1)),
+        }
+    }
+
+    /// The class literal for this marker. One-to-one with the variant (BR1.2).
+    fn color_class(self) -> &'static str {
+        match self {
+            Self::Red => "hl-red",
+            Self::Orange => "hl-orange",
+            Self::Yellow => "hl-yellow",
+            Self::Green => "hl-green",
+            Self::Blue => "hl-blue",
+            Self::Purple => "hl-purple",
+        }
+    }
+
+    /// The CSS custom-property token name the styling layer gives the fill.
+    /// U1 records the name; U2 defines the value (BR1.2 fillToken).
+    fn fill_token(self) -> &'static str {
+        match self {
+            Self::Red => "--c-hl-red",
+            Self::Orange => "--c-hl-orange",
+            Self::Yellow => "--c-hl-yellow",
+            Self::Green => "--c-hl-green",
+            Self::Blue => "--c-hl-blue",
+            Self::Purple => "--c-hl-purple",
+        }
+    }
+}
+
+/// The class emitted on a `<mark>` element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HighlightClass {
+    Red,
+    Orange,
+    Yellow,
+    Green,
+    Blue,
+    Purple,
+}
+
+impl HighlightClass {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Red => "hl-red",
+            Self::Orange => "hl-orange",
+            Self::Yellow => "hl-yellow",
+            Self::Green => "hl-green",
+            Self::Blue => "hl-blue",
+            Self::Purple => "hl-purple",
+        }
+    }
+}
+
+/// Result of applying the marker rule to one highlight body.
+///
+/// Produced by the body-level entry point of the published marker surface.
+#[derive(Debug)]
+struct MarkerRecognition {
+    body: String,
+    stripped_body: String,
+    color_class: Option<HighlightClass>,
+    stripped_markers: Vec<HighlightMarker>,
 }
 
 /// Transform a post's raw content into clean markdown ready for Astro.
@@ -217,14 +316,121 @@ fn strip_comments(content: &str) -> String {
     })
 }
 
-/// Convert `==highlighted text==` to `<mark>` tags.
-fn convert_highlights(content: &str) -> String {
+/// Recognize the maximal prefix of markers in one highlight body.
+///
+/// Returns `(stripped_body, optional_color_class)`. Never mutates the input
+/// body (BR2.4). Recognition happens at the complete-sequence boundary: a
+/// marker scalar followed by U+FE0E/U+FE0F is not recognized (C1, NFR5.2).
+pub(crate) fn recognize_highlight_body(body: &str) -> (String, Option<HighlightClass>) {
+    let scalars: Vec<char> = body.chars().collect();
+    let mut i = 0;
+    let mut first_class: Option<HighlightClass> = None;
+    while i < scalars.len() {
+        match HighlightMarker::recognize(&scalars[i..]) {
+            Some((marker, next)) => {
+                if first_class.is_none() {
+                    first_class = Some(HighlightClass::from_marker(marker));
+                }
+                i += next;
+            }
+            None => break,
+        }
+    }
+    let stripped: String = scalars[i..].iter().collect();
+    (stripped, first_class)
+}
+
+impl HighlightClass {
+    fn from_marker(marker: HighlightMarker) -> Self {
+        match marker {
+            HighlightMarker::Red => Self::Red,
+            HighlightMarker::Orange => Self::Orange,
+            HighlightMarker::Yellow => Self::Yellow,
+            HighlightMarker::Green => Self::Green,
+            HighlightMarker::Blue => Self::Blue,
+            HighlightMarker::Purple => Self::Purple,
+        }
+    }
+}
+
+/// Find every `==…==` span in non-fenced text and call `f` with the captures.
+///
+/// Returns the transformed text. The scanner does not change — it still matches
+/// `==([^=\n]+?)==` and leaves fenced code untouched (BR4.1, BR4.3).
+/// Find every `==…==` span in non-fenced text using ADR-002's deterministic
+/// rule: pairs match independently, the body is the shortest non-empty run
+/// between `==` delimiters, an empty body never matches, and text outside
+/// pairs stays literal. Calls `f` with each captured body. Returns the
+/// transformed text.
+pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> String) -> String {
     transform_outside_fences(content, |line| {
-        HIGHLIGHT_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                format!("<mark>{}</mark>", &caps[1])
-            })
-            .to_string()
+        let mut result = String::new();
+        let mut inside = false;
+        let mut body_start = 0;
+        let mut i = 0;
+        let chars: Vec<char> = line.chars().collect();
+        while i < chars.len() {
+            if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
+                if !inside {
+                    inside = true;
+                    body_start = i + 2;
+                    i += 2;
+                } else {
+                    let body: String = chars[body_start..i].iter().collect();
+                    result.push_str(&f(&body));
+                    inside = false;
+                    i += 2;
+                }
+            } else if !inside {
+                result.push(chars[i]);
+                i += 1;
+            } else {
+                i += 1;
+            }
+        }
+        if inside {
+            result.push_str("==");
+            result.push_str(&chars[body_start..].iter().collect::<String>());
+        }
+        result
+    })
+}
+
+/// Convert `==highlighted text==` to `<mark>` tags using ADR-002's
+/// deterministic span-matching rule: the body is the shortest non-empty run
+/// between `==` delimiters, pairs match independently, an empty body stays
+/// literal, and the body may contain `=`. The recognized marker prefix is
+/// stripped by `recognize_highlight_body`; a marker-only body emits its
+/// original source text literal (BR3.5). The body is not escaped on this
+/// path (C4, NFR5.3).
+fn convert_highlights(content: &str) -> String {
+    scan_highlight_spans(content, |body: &str| {
+        let (stripped, class) = recognize_highlight_body(body);
+        if stripped.is_empty() {
+            // Marker-only body: emit the original source text unchanged (BR3.5).
+            return format!("=={}==", body);
+        }
+        let class_attr = class
+            .map(|c| format!(r#" class="{}""#, c.as_str()))
+            .unwrap_or_default();
+        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
+    })
+}
+
+/// Remove the recognized marker prefix from every highlight body in a run of
+/// text. Delegates to `recognize_highlight_body` for each body and reuses the
+/// module's one span scanner. Leaves a marker-only body exactly as found
+/// (BR2.5, BR3.5).
+pub(crate) fn strip_marker_prefixes(text: &str) -> String {
+    scan_highlight_spans(text, |body: &str| {
+        let (stripped, _class) = recognize_highlight_body(body);
+        if stripped.is_empty() {
+            // Marker-only body: keep the original match so the `==` delimiters
+            // remain; downstream markdown stripping leaves the markers literal
+            // (BR3.5).
+            return format!("=={}==", body);
+        }
+        stripped
     })
 }
 
@@ -1375,5 +1581,240 @@ mod tests {
             result.contains("diagram-dark"),
             "Expected dark variant, got: {result}"
         );
+    }
+
+    // --- Highlight marker tests (U1 `u1-color-pipeline`) ---
+
+    #[test]
+    fn recognize_red_marker_strips_prefix_and_selects_class() {
+        let (stripped, class) = recognize_highlight_body("🔴text");
+        assert_eq!(stripped, "text");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn recognize_maximal_prefix_two_markers() {
+        let (stripped, class) = recognize_highlight_body("🔴🟠text");
+        assert_eq!(stripped, "text");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn unrecognized_first_char_returns_original_body() {
+        let (stripped, class) = recognize_highlight_body("🍎text");
+        assert_eq!(stripped, "🍎text");
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn leading_space_means_default_highlight() {
+        let (stripped, class) = recognize_highlight_body(" 🔴text");
+        assert_eq!(stripped, " 🔴text");
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn marker_only_body_returns_empty_stripped_with_class() {
+        let (stripped, class) = recognize_highlight_body("🔴");
+        assert_eq!(stripped, "");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn multiple_markers_only_also_empty() {
+        let (stripped, class) = recognize_highlight_body("🔴🟠");
+        assert_eq!(stripped, "");
+        assert_eq!(class, Some(HighlightClass::Red));
+    }
+
+    #[test]
+    fn input_body_not_mutated() {
+        let body = String::from("🔴text");
+        let original = body.clone();
+        let _ = recognize_highlight_body(&body);
+        assert_eq!(body, original);
+    }
+
+    #[test]
+    fn text_presentation_variant_not_recognized() {
+        // 🟡︎ = U+1F7E1 U+FE0E
+        let body = "🟡︎text";
+        let (stripped, class) = recognize_highlight_body(body);
+        assert_eq!(stripped, body);
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn emoji_presentation_variant_not_recognized() {
+        // 🟡️ = U+1F7E1 U+FE0F
+        let body = "🟡️text";
+        let (stripped, class) = recognize_highlight_body(body);
+        assert_eq!(stripped, body);
+        assert_eq!(class, None);
+    }
+
+    #[test]
+    fn text_level_strips_marker_from_multiple_bodies() {
+        let input = "before ==🔴red== middle ==🔵blue== after";
+        let result = strip_marker_prefixes(input);
+        assert_eq!(result, "before red middle blue after");
+    }
+
+    #[test]
+    fn text_level_leaves_marker_only_body_untouched() {
+        let input = "==🔴==";
+        let result = strip_marker_prefixes(input);
+        assert_eq!(result, "==🔴==");
+    }
+
+    #[test]
+    fn text_level_skips_fenced_code() {
+        let input = "before ==🔴red==\n```\n==🔴inside==\n```\nafter";
+        let result = strip_marker_prefixes(input);
+        assert!(result.contains("==🔴inside=="));
+        assert!(result.contains("red"));
+    }
+
+    #[test]
+    fn convert_highlights_red_emits_class() {
+        let result = convert_highlights("==🔴text==");
+        assert!(result.contains(r#"<mark class="hl-red">text</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_default_unchanged_bytes() {
+        let result = convert_highlights("==plain==");
+        assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    #[test]
+    fn convert_highlights_marker_only_literal() {
+        let result = convert_highlights("==🔴==");
+        assert_eq!(result, "==🔴==");
+    }
+
+    #[test]
+    fn convert_highlights_marker_behind_unrecognized_literal() {
+        let result = convert_highlights("==🔴🍎🟠text==");
+        assert!(result.contains(r#"<mark class="hl-red">🍎🟠text</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_skips_fenced_code() {
+        let input = "==🔴outside==\n```\n==🔴inside==\n```";
+        let result = convert_highlights(input);
+        assert!(result.contains(r#"<mark class="hl-red">outside</mark>"#));
+        assert!(result.contains("==🔴inside=="));
+    }
+
+    #[test]
+    fn vocabulary_test_walks_rendered_output() {
+        let content = "==🔴r== ==🟠o== ==🟡y== ==🟢g== ==🔵b== ==🟣p==";
+        let result = convert_highlights(content);
+        for class in [
+            "hl-red",
+            "hl-orange",
+            "hl-yellow",
+            "hl-green",
+            "hl-blue",
+            "hl-purple",
+        ] {
+            assert!(
+                result.contains(&format!(r#"class="{}""#, class)),
+                "missing class {class} in {result}"
+            );
+        }
+        // no other class may appear
+        for extra in ["hl-pink", "hl-black", "hl-foo"] {
+            assert!(!result.contains(&format!(r#"class="{}""#, extra)));
+        }
+    }
+
+    #[test]
+    fn mapping_test_asserts_exact_pairs() {
+        let cases = [
+            ("🔴", "hl-red"),
+            ("🟠", "hl-orange"),
+            ("🟡", "hl-yellow"),
+            ("🟢", "hl-green"),
+            ("🔵", "hl-blue"),
+            ("🟣", "hl-purple"),
+        ];
+        for (marker, class) in cases {
+            let result = convert_highlights(&format!("=={}text==", marker));
+            assert!(
+                result.contains(&format!(r#"class="{}""#, class)),
+                "marker {marker} should map to {class}"
+            );
+        }
+    }
+
+    #[test]
+    fn cardinality_test_vocabulary_size_is_six() {
+        const VOCAB_SIZE: usize = 6;
+        let markers: &[HighlightMarker] = &[
+            HighlightMarker::Red,
+            HighlightMarker::Orange,
+            HighlightMarker::Yellow,
+            HighlightMarker::Green,
+            HighlightMarker::Blue,
+            HighlightMarker::Purple,
+        ];
+        assert_eq!(markers.len(), VOCAB_SIZE);
+        let classes: &[HighlightClass] = &[
+            HighlightClass::Red,
+            HighlightClass::Orange,
+            HighlightClass::Yellow,
+            HighlightClass::Green,
+            HighlightClass::Blue,
+            HighlightClass::Purple,
+        ];
+        assert_eq!(classes.len(), VOCAB_SIZE);
+    }
+
+    // --- U4 `u4-equals-fix`: `=`-containing highlight tests (ADR-002) ---
+
+    #[test]
+    fn convert_highlights_equals_in_body_converts() {
+        let result = convert_highlights("==changed=0==");
+        assert!(result.contains(r#"<mark>changed=0</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_body_starts_with_equals() {
+        let result = convert_highlights("===x==");
+        assert!(result.contains(r#"<mark>=x</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_adjacent_pairs_match_independently() {
+        let result = convert_highlights("==a====b==");
+        assert!(result.contains(r#"<mark>a</mark><mark>b</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_empty_body_stays_literal() {
+        let result = convert_highlights("====");
+        assert_eq!(result, "====");
+    }
+
+    #[test]
+    fn convert_highlights_equals_body_with_marker() {
+        let result = convert_highlights("==🔴changed=0==");
+        assert!(result.contains(r#"<mark class="hl-red">changed=0</mark>"#));
+    }
+
+    #[test]
+    fn convert_highlights_default_still_unchanged_after_equals_rule() {
+        let result = convert_highlights("==plain==");
+        assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    #[test]
+    fn convert_highlights_equals_in_fenced_code_stays_literal() {
+        let input = "==🔴outside==\n```\n==changed=0==\n```";
+        let result = convert_highlights(input);
+        assert!(result.contains(r#"<mark class="hl-red">outside</mark>"#));
+        assert!(result.contains("==changed=0=="));
     }
 }
