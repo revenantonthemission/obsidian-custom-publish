@@ -46,6 +46,11 @@ deploy-preprocess:
 test:
     cd preprocessor && cargo test
 
+# SLO S6/S3/S4 report from the post-deploy check log (checks.jsonl).
+# Extra flags pass through: just slo-report --days 7 --json
+slo-report *args:
+    node {{site_dir}}/scripts/slo-report.mjs {{args}}
+
 # F-6: compare launchd/tunnel settings and the web root with the recorded baseline.
 drift:
     node {{site_dir}}/scripts/check-drift.mjs
