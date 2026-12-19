@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  appendCheckRecords,
   autoRecover,
   checkLegacyRedirect,
   checkStatus,
@@ -8,6 +9,7 @@ import {
   parseArgs,
   parseFirstPostLink,
   runChecks,
+  toCheckRecords,
 } from '../../scripts/post-deploy-check.mjs';
 
 type FetchResponse = {
@@ -167,5 +169,70 @@ describe('post-deploy-check', () => {
   it('parses the recursion-guard flag', () => {
     expect(parseArgs(['--no-post-check']).noPostCheck).toBe(true);
     expect(parseArgs([]).noPostCheck).toBe(false);
+  });
+
+  it('parses the checks-log path and the opt-out flag', () => {
+    expect(parseArgs(['--checks-log', '/tmp/c.jsonl']).checksLog).toBe('/tmp/c.jsonl');
+    expect(parseArgs(['--no-checks-log']).checksLog).toBeNull();
+    expect(parseArgs([]).checksLog).toMatch(/obsidian-blog\/checks\.jsonl$/);
+  });
+
+  it('turns results into one record per check with the slo-config fields', () => {
+    const records = toCheckRecords(
+      [
+        { check: 'H1', origin: 'public', ok: true, status: 200, attempts: 1 },
+        { check: 'H2', origin: 'local', path: null, ok: false, status: null, attempts: 0 },
+        {
+          check: 'H3',
+          origin: 'local',
+          ok: false,
+          status: 404,
+          attempts: 5,
+          location: '/writing/tags',
+        },
+      ],
+      '2026-12-20T00:00:00.000Z'
+    );
+    expect(records).toHaveLength(3);
+    expect(records[0]).toEqual({
+      timestamp: '2026-12-20T00:00:00.000Z',
+      target: 'H1:public',
+      check: 'H1',
+      origin: 'public',
+      status: 'pass',
+      httpStatus: 200,
+      attempts: 1,
+      note: '',
+    });
+    expect(records[1]).toMatchObject({ status: 'fail', path: null, note: '글 링크를 찾지 못함' });
+    expect(records[2]).toMatchObject({
+      status: 'fail',
+      httpStatus: 404,
+      location: '/writing/tags',
+    });
+    expect(new Set(records.map((r) => r.timestamp)).size).toBe(1);
+  });
+
+  it('appends JSONL lines after creating the log directory', () => {
+    const appendImpl = vi.fn();
+    const mkdirImpl = vi.fn();
+    const written = appendCheckRecords(
+      '/logs/obsidian-blog/checks.jsonl',
+      [{ target: 'H1:local' }, { target: 'H1:public' }],
+      { appendImpl, mkdirImpl }
+    );
+    expect(written).toBe(true);
+    expect(mkdirImpl).toHaveBeenCalledWith('/logs/obsidian-blog', { recursive: true });
+    expect(appendImpl).toHaveBeenCalledWith(
+      '/logs/obsidian-blog/checks.jsonl',
+      '{"target":"H1:local"}\n{"target":"H1:public"}\n'
+    );
+  });
+
+  it('skips the write when logging is turned off or there is nothing to write', () => {
+    const appendImpl = vi.fn();
+    expect(appendCheckRecords(null, [{ target: 'H1:local' }], { appendImpl })).toBe(false);
+    expect(appendCheckRecords('/x.jsonl', [], { appendImpl })).toBe(false);
+    expect(appendImpl).not.toHaveBeenCalled();
   });
 });
