@@ -1,4 +1,7 @@
 import { execFileSync } from 'node:child_process';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
 
 export const DEFAULT_LOCAL_ORIGIN = 'http://127.0.0.1:8080';
 export const DEFAULT_PUBLIC_ORIGIN = 'https://rvnnt.dev';
@@ -6,6 +9,8 @@ export const DEFAULT_RETRIES = 5;
 export const DEFAULT_RETRY_DELAY_MS = 1000;
 export const REQUEST_TIMEOUT_MS = 5000;
 export const POST_INDEX_PATH = '/writing/all';
+// SLO S6 data source (slo-config.md §2). OBSIDIAN_BLOG_CHECKS_LOG overrides it.
+export const DEFAULT_CHECKS_LOG = join(homedir(), 'Library/Logs/obsidian-blog/checks.jsonl');
 
 export function parseArgs(argv = []) {
   const opts = {
@@ -14,6 +19,7 @@ export function parseArgs(argv = []) {
     publicOrigin: DEFAULT_PUBLIC_ORIGIN,
     retries: DEFAULT_RETRIES,
     retryDelayMs: DEFAULT_RETRY_DELAY_MS,
+    checksLog: process.env.OBSIDIAN_BLOG_CHECKS_LOG || DEFAULT_CHECKS_LOG,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -22,6 +28,8 @@ export function parseArgs(argv = []) {
     else if (arg === '--public-origin') opts.publicOrigin = argv[++i];
     else if (arg === '--retries') opts.retries = Number(argv[++i]);
     else if (arg === '--retry-delay-ms') opts.retryDelayMs = Number(argv[++i]);
+    else if (arg === '--checks-log') opts.checksLog = argv[++i];
+    else if (arg === '--no-checks-log') opts.checksLog = null;
     else throw new Error(`알 수 없는 인자: ${arg}`);
   }
   return opts;
@@ -172,6 +180,41 @@ export function formatResults(results) {
     .join('\n');
 }
 
+/**
+ * One JSONL record per check result. `timestamp`, `target`, `status` and
+ * `note` are the fields slo-config.md §2 names; the rest keep the detail
+ * that formatResults prints so a failure can be traced from the log alone.
+ */
+export function toCheckRecords(results, timestamp = new Date().toISOString()) {
+  return results.map((r) => ({
+    timestamp,
+    target: `${r.check}:${r.origin}`,
+    check: r.check,
+    origin: r.origin,
+    status: r.ok ? 'pass' : 'fail',
+    httpStatus: r.status ?? null,
+    attempts: r.attempts,
+    ...(r.path !== undefined ? { path: r.path } : {}),
+    ...(r.location ? { location: r.location } : {}),
+    note: r.ok
+      ? ''
+      : r.check === 'H2' && !r.path
+        ? '글 링크를 찾지 못함'
+        : 'post-deploy-check 실패',
+  }));
+}
+
+export function appendCheckRecords(
+  path,
+  records,
+  { appendImpl = appendFileSync, mkdirImpl = mkdirSync } = {}
+) {
+  if (!path || records.length === 0) return false;
+  mkdirImpl(dirname(path), { recursive: true });
+  appendImpl(path, records.map((record) => `${JSON.stringify(record)}\n`).join(''));
+  return true;
+}
+
 function run(command, args) {
   return execFileSync(command, args, {
     encoding: 'utf8',
@@ -204,6 +247,14 @@ export async function main(argv = []) {
 
   const results = await runChecks(opts);
   console.log(formatResults(results));
+  // A log write failure must not turn a healthy deploy into a revert.
+  try {
+    if (appendCheckRecords(opts.checksLog, toCheckRecords(results))) {
+      console.log(`체크 기록: ${opts.checksLog}`);
+    }
+  } catch (error) {
+    console.log(`체크 기록 실패(검사 결과에는 영향 없음): ${error.message}`);
+  }
   const failed = results.filter((r) => !r.ok);
   if (failed.length === 0) return 0;
 

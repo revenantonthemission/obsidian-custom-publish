@@ -73,7 +73,9 @@ prometheus.remote_write "default" {
 - `loki.write` endpoint는 `password`를 직접 받지 않습니다. 인증은 `basic_auth` / `authorization` / `bearer_token` 중 하나여야 합니다. 이전 초안의 `password = env(...)`는 잘못된 설정이었습니다.
 - `prometheus.remote_write`도 `basic_auth` 안에 username/password를 둡니다. URL은 실제 스택의 region 값으로 교체해야 합니다.
 
-**체크 기록**: `~/Library/Logs/obsidian-blog/checks.jsonl`은 아직 생성하는 코드가 없습니다(F-7 러너는 표준 출력만 하고 파일 기록은 미구현). 가용성 게이지를 채우려면 이 내보내기를 먼저 구현해야 합니다.
+**체크 기록**: `site/scripts/post-deploy-check.mjs`가 실행될 때마다 H1–H3 결과를 `~/Library/Logs/obsidian-blog/checks.jsonl`에 한 줄씩 덧붙입니다(`timestamp`, `target`, `status`, `note` + `check`, `origin`, `httpStatus`, `attempts`). 경로는 `--checks-log <path>` 또는 `OBSIDIAN_BLOG_CHECKS_LOG`로 바꾸고, `--no-checks-log`로 끕니다. 기록 실패는 검사 결과와 자동 복구에 영향을 주지 않습니다.
+
+`just slo-report`가 이 파일로 S6(가용성 하한과 남은 오류 예산), S3(H1·H2), S4(H3)를 계산합니다(`--days`, `--now`, `--json`, `--log`). 자동 프로브가 없으므로(Q1 B) S6의 장애 시간은 "실패한 확인 횟수 × 확인 간격 중앙값"의 상한입니다. 기록이 30일을 다 채우기 전에는 보고서에 부분 창 경고가 붙습니다. Prometheus로 보내는 내보내기는 아직 없습니다(F-4와 함께 진행).
 
 ### 3. Slack contact point와 알림 규칙 (최신 UI)
 
