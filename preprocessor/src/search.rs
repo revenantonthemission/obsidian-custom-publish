@@ -1,4 +1,6 @@
+use regex::Regex;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::LazyLock;
 
 use lindera::dictionary::DictionaryKind;
 use lindera::mode::Mode;
@@ -9,8 +11,14 @@ use serde::Serialize;
 use crate::syntax::{
     BLOCK_REF_STRIP_RE, EMBED_OR_WIKILINK_RE, HTML_TAG_RE, INLINE_MARKDOWN_RE, MARKDOWN_LINK_RE,
 };
-use crate::transform::strip_frontmatter;
+use crate::transform::{strip_frontmatter, strip_marker_prefixes};
 use crate::types::VaultIndex;
+
+/// Inline markdown delimiters except `==`, which is handled by
+/// `strip_marker_prefixes` so that recognized marker emojis are stripped
+/// together with their `==` delimiters (Contract 2).
+static INLINE_MARKDOWN_NO_EQ: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(\*{1,2}|_{1,2}|`|~~)").unwrap());
 
 #[derive(Debug, Serialize)]
 pub struct SearchIndex {
@@ -159,8 +167,11 @@ fn strip_markdown(content: &str) -> String {
         });
         // 7. Strip markdown links: [text](url) -> text
         let line = MARKDOWN_LINK_RE.replace_all(&line, "$1");
-        // 8. Strip inline markdown: **, *, `, ~~, ==
-        let line = INLINE_MARKDOWN_RE.replace_all(&line, "");
+        // 8. Strip inline markdown except `==`. The `==…==` spans are handled
+        // by `strip_marker_prefixes`, which strips the recognized marker prefix
+        // and removes the `==` delimiters together (Contract 2).
+        let line = INLINE_MARKDOWN_NO_EQ.replace_all(&line, "");
+        let line = strip_marker_prefixes(&line);
         // 9. Strip block references
         let line = BLOCK_REF_STRIP_RE.replace_all(&line, "");
 
@@ -179,5 +190,50 @@ fn make_snippet(text: &str, max_chars: usize) -> String {
         let mut s: String = trimmed.chars().take(max_chars).collect();
         s.push_str("...");
         s
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strip_markdown_removes_marker_emoji_and_delimiters() {
+        let stripped = strip_markdown("==🔴important text==");
+        assert_eq!(stripped, "important text");
+        assert!(!stripped.contains("🔴"));
+        assert!(!stripped.contains("=="));
+    }
+
+    #[test]
+    fn strip_markdown_removes_marker_emoji_from_multiple_spans() {
+        let stripped = strip_markdown("before ==🔴highlighted== after");
+        assert_eq!(stripped, "before highlighted after");
+        assert!(!stripped.contains("🔴"));
+        assert!(!stripped.contains("=="));
+    }
+
+    #[test]
+    fn strip_markdown_keeps_marker_only_body_literal() {
+        let stripped = strip_markdown("==🔴==");
+        assert_eq!(stripped, "==🔴==");
+    }
+
+    #[test]
+    fn strip_markdown_keeps_unrecognized_leading_emoji_literal() {
+        let stripped = strip_markdown("==🍎text==");
+        assert_eq!(stripped, "🍎text");
+        assert!(!stripped.contains("=="));
+    }
+
+    #[test]
+    fn strip_markdown_keeps_fenced_code_untouched() {
+        let input = "before ==🔴red==\n```\n==🔴inside==\n```\nafter";
+        let stripped = strip_markdown(input);
+        // Fenced content is skipped entirely by strip_markdown, so the
+        // ==🔴inside== span never reaches strip_marker_prefixes.
+        assert!(!stripped.contains("==🔴inside=="));
+        assert!(stripped.contains("before red"));
+        assert!(stripped.contains("after"));
     }
 }

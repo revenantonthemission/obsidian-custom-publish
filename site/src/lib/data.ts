@@ -1,25 +1,60 @@
-import fs from "node:fs";
-import path from "node:path";
-import type { PostMeta, GraphData } from "./types";
+import fs from 'node:fs';
+import path from 'node:path';
+import type { PostMeta, GraphData } from './types';
+import { sanitizeTag } from './tag-urls.mjs';
 
-const CONTENT_DIR = path.resolve("../content");
+/**
+ * The content folder the site reads. CONTENT_DIR_OVERRIDE is test-only (U2 plan
+ * Step 12; AC4.1.3): an isolated unit-test build points it at a temporary
+ * content tree. It is honoured only in a Vitest run, marked by a non-empty
+ * VITEST (Vitest sets it, and `buildSiteInto` children inherit it). Anywhere
+ * else a set override fails closed with WR002 (NFR5.19; U2 review-02 R-05), so
+ * a stray value in a Jenkins or maintainer shell can never build, and publish,
+ * the site from another tree. The override moves only this module's reads, not
+ * render.ts's assets folder.
+ */
+export function resolveContentDir(env: Readonly<Record<string, string | undefined>>): string {
+  const override = env.CONTENT_DIR_OVERRIDE;
+  if (!override) return path.resolve('../content');
+  if (!env.VITEST) {
+    throw new Error(
+      'WR002 CONTENT_DIR_OVERRIDE: set outside a Vitest run — unset it; it is test-only'
+    );
+  }
+  return path.resolve(override);
+}
+
+const CONTENT_DIR = resolveContentDir(process.env);
 
 // Module-level caches to avoid redundant filesystem reads during SSG builds
 let _allPostMeta: PostMeta[] | null = null;
 let _graph: GraphData | null = null;
 let _previews: Record<string, { title: string; tags: string[]; summary: string }> | null = null;
 
-export function getAllPostMeta(): PostMeta[] {
-  if (_allPostMeta) return _allPostMeta;
+/**
+ * Every post's metadata, newest first. `contentDir` is a test seam (U2 plan
+ * Step 3); pages always use the default, which is the only one cached.
+ *
+ * Fails closed with WR001 (NFR5.19) rather than rendering a silently empty or
+ * partial site: the preprocessor's `manifest.json` must exist, and the
+ * `meta/*.json` files on disk must be exactly the manifest's `meta/` entries.
+ * A genuinely empty site (no meta entries in the manifest) returns [].
+ */
+export function getAllPostMeta(contentDir: string = CONTENT_DIR): PostMeta[] {
+  const isDefault = contentDir === CONTENT_DIR;
+  if (isDefault && _allPostMeta) return _allPostMeta;
 
-  const metaDir = path.join(CONTENT_DIR, "meta");
-  if (!fs.existsSync(metaDir)) return [];
+  const entries = readPostMeta(contentDir);
+  if (isDefault) _allPostMeta = entries;
+  return entries;
+}
 
-  _allPostMeta = fs
-    .readdirSync(metaDir)
-    .filter((f) => f.endsWith(".json"))
+function readPostMeta(contentDir: string): PostMeta[] {
+  const metaDir = path.join(contentDir, 'meta');
+  const metaFiles = checkedMetaFiles(contentDir, metaDir);
+  return metaFiles
     .map((f) => {
-      const raw = fs.readFileSync(path.join(metaDir, f), "utf-8");
+      const raw = fs.readFileSync(path.join(metaDir, f), 'utf-8');
       return JSON.parse(raw) as PostMeta;
     })
     .sort((a, b) => {
@@ -27,68 +62,102 @@ export function getAllPostMeta(): PostMeta[] {
       if (!b.published) return -1;
       return b.published.localeCompare(a.published);
     });
-  return _allPostMeta;
+}
+
+/** The meta file names, after WR001 has checked them against the manifest. */
+function checkedMetaFiles(contentDir: string, metaDir: string): string[] {
+  const manifestPath = path.join(contentDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`WR001 ${manifestPath}: content manifest missing — run the preprocessor`);
+  }
+  const manifest: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  if (!Array.isArray(manifest) || !manifest.every((entry) => typeof entry === 'string')) {
+    throw new Error(`WR001 ${manifestPath}: content manifest is not a list of paths`);
+  }
+  const expected = manifest
+    .filter((entry: string) => /^meta\/[^/]+\.json$/.test(entry))
+    .map((entry: string) => entry.slice('meta/'.length))
+    .sort();
+  const onDisk = fs.existsSync(metaDir)
+    ? fs
+        .readdirSync(metaDir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+    : [];
+  if (expected.length !== onDisk.length || expected.some((name, i) => name !== onDisk[i])) {
+    throw new Error(`WR001 ${metaDir}: meta files differ from manifest`);
+  }
+  return onDisk;
 }
 
 export function getPostMeta(slug: string): PostMeta | null {
-  const filePath = path.join(CONTENT_DIR, "meta", `${slug}.json`);
+  const filePath = path.join(CONTENT_DIR, 'meta', `${slug}.json`);
   if (!fs.existsSync(filePath)) return null;
-  return JSON.parse(fs.readFileSync(filePath, "utf-8"));
-}
-
-export interface HomepageData {
-  title: string;
-  body: string;
-}
-
-/**
- * Read the dedicated homepage artifact (LC-U2-09). Fail-closed by contract
- * (BR-U2-033): a missing or malformed artifact is a build diagnostic, never an
- * empty value — unlike the legacy post getters, whose lenient behavior is
- * deliberately unchanged (BR-U2-034).
- */
-export function getHomepage(contentDir: string = CONTENT_DIR): HomepageData {
-  const metaPath = path.join(contentDir, "homepage", "meta.json");
-  const bodyPath = path.join(contentDir, "homepage", "index.md");
-
-  if (!fs.existsSync(metaPath)) {
-    throw new Error(`HP001 ${metaPath}: homepage artifact missing — run the preprocessor`);
-  }
-  if (!fs.existsSync(bodyPath)) {
-    throw new Error(`HP001 ${bodyPath}: homepage artifact missing — run the preprocessor`);
-  }
-
-  let meta: unknown;
-  try {
-    meta = JSON.parse(fs.readFileSync(metaPath, "utf-8"));
-  } catch (error) {
-    throw new Error(`HP002 ${metaPath}: homepage metadata is not valid JSON (${String(error)})`);
-  }
-  const title = (meta as { title?: unknown }).title;
-  if (typeof title !== "string" || title.trim() === "") {
-    throw new Error(`HP002 ${metaPath}: homepage title must be a non-empty string`);
-  }
-
-  const body = fs.readFileSync(bodyPath, "utf-8");
-  if (body.trim() === "") {
-    throw new Error(`HP002 ${bodyPath}: homepage body is empty`);
-  }
-
-  return { title, body };
+  return JSON.parse(fs.readFileSync(filePath, 'utf-8'));
 }
 
 export function getPostContent(slug: string): string {
-  const filePath = path.join(CONTENT_DIR, "posts", `${slug}.md`);
-  if (!fs.existsSync(filePath)) return "";
-  return fs.readFileSync(filePath, "utf-8");
+  const filePath = path.join(CONTENT_DIR, 'posts', `${slug}.md`);
+  if (!fs.existsSync(filePath)) return '';
+  return fs.readFileSync(filePath, 'utf-8');
+}
+
+export interface SitePageMeta {
+  slug: string;
+  title: string;
+}
+
+function checkedPageFiles(contentDir: string): string[] {
+  const manifestPath = path.join(contentDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) {
+    throw new Error(`WR001 ${manifestPath}: content manifest missing — run the preprocessor`);
+  }
+  const manifest: unknown = JSON.parse(fs.readFileSync(manifestPath, 'utf-8'));
+  if (!Array.isArray(manifest) || !manifest.every((entry) => typeof entry === 'string')) {
+    throw new Error(`WR001 ${manifestPath}: content manifest is not a list of paths`);
+  }
+  const entries = manifest.filter((entry: string) => /^pages\/[^/]+\.(json|md)$/.test(entry));
+  for (const entry of entries) {
+    const file = path.join(contentDir, entry);
+    if (!fs.existsSync(file)) throw new Error(`WR001 ${file}: site page in manifest is missing`);
+  }
+  return entries
+    .filter((entry: string) => entry.endsWith('.json'))
+    .map((entry: string) => entry.slice('pages/'.length))
+    .sort();
+}
+
+export function getAllSitePages(contentDir: string = CONTENT_DIR): readonly SitePageMeta[] {
+  const files = checkedPageFiles(contentDir);
+  return Object.freeze(
+    files.map(
+      (file) =>
+        JSON.parse(fs.readFileSync(path.join(contentDir, 'pages', file), 'utf-8')) as SitePageMeta
+    )
+  );
+}
+
+export function getSitePageMeta(
+  slug: string,
+  contentDir: string = CONTENT_DIR
+): SitePageMeta | null {
+  const file = path.join(contentDir, 'pages', `${slug}.json`);
+  if (!fs.existsSync(file)) return null;
+  return JSON.parse(fs.readFileSync(file, 'utf-8')) as SitePageMeta;
+}
+
+export function getSitePageContent(slug: string, contentDir: string = CONTENT_DIR): string {
+  const file = path.join(contentDir, 'pages', `${slug}.md`);
+  if (!fs.existsSync(file)) return '';
+  return fs.readFileSync(file, 'utf-8');
 }
 
 export function getGraph(): GraphData {
   if (_graph) return _graph;
 
-  const filePath = path.join(CONTENT_DIR, "graph.json");
+  const filePath = path.join(CONTENT_DIR, 'graph.json');
   if (!fs.existsSync(filePath)) return { nodes: [], edges: [] };
-  _graph = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+  _graph = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
   return _graph ?? { nodes: [], edges: [] };
 }
 
@@ -112,9 +181,7 @@ export function getLocalGraph(slug: string): GraphData {
 
   const nodes = full.nodes.filter((n) => nearby.has(n.slug));
   const slugSet = new Set(nodes.map((n) => n.slug));
-  const edges = full.edges.filter(
-    (e) => slugSet.has(e.source) && slugSet.has(e.target)
-  );
+  const edges = full.edges.filter((e) => slugSet.has(e.source) && slugSet.has(e.target));
   return { nodes, edges };
 }
 
@@ -122,10 +189,18 @@ export function getHubs(): PostMeta[] {
   return getAllPostMeta().filter((p) => p.is_hub);
 }
 
-/** Sanitize a tag for use as a URL path segment. */
-export function sanitizeTag(tag: string): string {
-  return tag.replace(/\//g, "-").replace(/\s+/g, "-").toLowerCase();
+/**
+ * Every post that is not a hub, in the shared (newest first) order. Frozen,
+ * so a caller cannot reorder the list another page reads (U1 FD R-major:
+ * ordinary posts and hubs are exposed separately; BR6.5).
+ */
+export function getOrdinaryPosts(): readonly PostMeta[] {
+  return Object.freeze(getAllPostMeta().filter((p) => !p.is_hub));
 }
+
+// The tag key rule has one owner, the address module (U3 BR2.1); it is
+// re-exported here so existing callers keep their import.
+export { sanitizeTag };
 
 export function getTagIndex(): Record<string, PostMeta[]> {
   const all = getAllPostMeta();
@@ -142,16 +217,16 @@ export function getTagIndex(): Record<string, PostMeta[]> {
 
 /** Format an ISO date string (e.g. "2024-03-15") to Korean locale (e.g. "2024년 3월 15일"). */
 export function formatDateKo(iso: string): string {
-  const [y, m, d] = iso.split("-");
+  const [y, m, d] = iso.split('-');
   return `${y}년 ${parseInt(m)}월 ${parseInt(d)}일`;
 }
 
 /** Load previews.json (slug → {title, tags, summary}) for post card summaries. */
 export function getPreviewSummary(slug: string): string {
   if (!_previews) {
-    const filePath = path.resolve("public/previews.json");
-    if (!fs.existsSync(filePath)) return "";
-    _previews = JSON.parse(fs.readFileSync(filePath, "utf-8"));
+    const filePath = path.resolve('public/previews.json');
+    if (!fs.existsSync(filePath)) return '';
+    _previews = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
   }
-  return _previews?.[slug]?.summary ?? "";
+  return _previews?.[slug]?.summary ?? '';
 }

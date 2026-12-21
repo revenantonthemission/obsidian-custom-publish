@@ -14,7 +14,7 @@ import {
 import type { FactCanonicalPath } from './fact-approval.js';
 import { createValidationIssue } from './issues.js';
 import { selectResumeProfile } from './selectors.js';
-import { validateProfile } from './validation.js';
+import { isValidDatePoint, validateProfile } from './validation.js';
 import type {
   ContentBlock,
   DisplayOrder,
@@ -31,7 +31,12 @@ import type {
   ValidationResult,
 } from './types.js';
 
-export const RESUME_MANIFEST_SCHEMA_VERSION = 1 as const;
+/**
+ * Schema 2 inserts 자격증 (`credentials`) at rank 6 and moves 어학 자격
+ * (`certifications`) to 7 (BR4.2). The section order is versioned so a stored
+ * record is read against the order of its own schema (BR6.2; review R-01).
+ */
+export const RESUME_MANIFEST_SCHEMA_VERSION = 2 as const;
 
 export const RESUME_SECTION_ORDER = Object.freeze([
   Object.freeze({ key: 'intro-contact' as const, order: 1 as const }),
@@ -39,14 +44,65 @@ export const RESUME_SECTION_ORDER = Object.freeze([
   Object.freeze({ key: 'highlights' as const, order: 3 as const }),
   Object.freeze({ key: 'project-summaries' as const, order: 4 as const }),
   Object.freeze({ key: 'education' as const, order: 5 as const }),
+  Object.freeze({ key: 'credentials' as const, order: 6 as const }),
+  Object.freeze({ key: 'certifications' as const, order: 7 as const }),
+]);
+
+/** The schema-1 order of the r8 release and earlier: six sections, certifications at 6. */
+const RESUME_SECTION_ORDER_V1 = Object.freeze([
+  ...RESUME_SECTION_ORDER.slice(0, 5),
   Object.freeze({ key: 'certifications' as const, order: 6 as const }),
 ]);
 
-export type ResumeSectionKey =
-  (typeof RESUME_SECTION_ORDER)[number]['key'];
+const RESUME_SECTION_ORDERS: ReadonlyMap<number, readonly ResumeSectionIdentity[]> = new Map([
+  [1, RESUME_SECTION_ORDER_V1],
+  [RESUME_MANIFEST_SCHEMA_VERSION, RESUME_SECTION_ORDER],
+]);
 
-export type ResumeSectionRank =
-  (typeof RESUME_SECTION_ORDER)[number]['order'];
+export type ResumeSectionKey = (typeof RESUME_SECTION_ORDER)[number]['key'];
+
+export type ResumeSectionRank = (typeof RESUME_SECTION_ORDER)[number]['order'];
+
+interface ResumeSectionIdentity {
+  readonly key: string;
+  readonly order: number;
+}
+
+/**
+ * Whether entry `index` is the destination half of an evidence link whose label
+ * is entry `index - 1`. Both facts render on one `<a>`: the label is the link
+ * text and the destination is the link's URI (option A, 2026-10-21). This is
+ * the only case where a fact claims no visible text; every other link fact
+ * claims its own text.
+ */
+export function isPairedLinkDestination(
+  entries: readonly Pick<ResumeManifestEntry, 'path' | 'entity' | 'valueKind'>[],
+  index: number
+): boolean {
+  const entry = entries[index];
+  const previous = entries[index - 1];
+  if (
+    entry === undefined ||
+    previous === undefined ||
+    !String(entry.path).endsWith('.destination')
+  ) {
+    return false;
+  }
+  return (
+    entry.entity?.kind === 'evidence-link' &&
+    previous.entity?.kind === 'evidence-link' &&
+    previous.entity.id === entry.entity.id &&
+    previous.valueKind === 'text' &&
+    previous.path === String(entry.path).replace(/\.destination$/u, '.label')
+  );
+}
+
+/** The section order a manifest of `schemaVersion` is read against, or undefined. */
+export function resumeSectionOrderForSchema(
+  schemaVersion: unknown
+): readonly ResumeSectionIdentity[] | undefined {
+  return typeof schemaVersion === 'number' ? RESUME_SECTION_ORDERS.get(schemaVersion) : undefined;
+}
 
 export interface ResumeSectionOrder {
   readonly key: ResumeSectionKey;
@@ -71,12 +127,7 @@ export interface ResumeEntityOrder extends ResumeEntityIdentity {
 }
 
 export type ResumeManifestValueKind =
-  | 'text'
-  | 'email'
-  | 'github-url'
-  | 'external-url'
-  | 'internal-path'
-  | 'period';
+  'text' | 'email' | 'github-url' | 'external-url' | 'internal-path' | 'period';
 
 export interface ResumeManifestEntry {
   readonly entryOrder: number;
@@ -93,13 +144,9 @@ export interface ResumeManifestEntry {
   readonly normalizedValue: string;
 }
 
-export type ProfileSourceIdentity = CanonicalDigest<
-  typeof PROFILE_SOURCE_DIGEST_DOMAIN
->;
+export type ProfileSourceIdentity = CanonicalDigest<typeof PROFILE_SOURCE_DIGEST_DOMAIN>;
 
-export type ResumeManifestFingerprint = CanonicalDigest<
-  typeof RESUME_FACT_MANIFEST_DIGEST_DOMAIN
->;
+export type ResumeManifestFingerprint = CanonicalDigest<typeof RESUME_FACT_MANIFEST_DIGEST_DOMAIN>;
 
 export interface ResumeFactManifest {
   readonly schemaVersion: typeof RESUME_MANIFEST_SCHEMA_VERSION;
@@ -130,9 +177,7 @@ interface SectionContext {
   readonly order: ResumeSectionRank;
 }
 
-type SnapshotResult =
-  | Readonly<{ ok: true; value: unknown }>
-  | Readonly<{ ok: false }>;
+type SnapshotResult = Readonly<{ ok: true; value: unknown }> | Readonly<{ ok: false }>;
 
 type OwnRecord = Record<string, unknown>;
 
@@ -162,15 +207,13 @@ const RESUME_BASE_KEYS = [
 ] as const;
 const IDENTIFIER_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SHA256_PATTERN = /^[a-f0-9]{64}$/;
-const YEAR_PATTERN = /^\d{4}$/;
-const YEAR_MONTH_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])$/;
 
 /**
  * Production manifest boundary. A caller cannot substitute a merely
  * `ValidatedProfile` or a page-local `ResumeProfile` for the approved source.
  */
 export async function buildApprovedResumeManifest(
-  source: FactApprovedProfile,
+  source: FactApprovedProfile
 ): Promise<ValidationResult<ResumeFactManifest>> {
   if (!hasVerifiedFactApprovalCapability(source)) {
     return sourceFailure();
@@ -195,7 +238,7 @@ export async function buildApprovedResumeManifest(
  * @internal
  */
 export async function buildResumeManifestForTest(
-  profile: ResumeProfile,
+  profile: ResumeProfile
 ): Promise<ValidationResult<ResumeFactManifest>> {
   try {
     const snapshot = snapshotOwnedData(profile);
@@ -242,7 +285,7 @@ export async function buildResumeManifestForTest(
  */
 export function compareResumeFactManifests(
   expected: ResumeFactManifest,
-  candidate: unknown,
+  candidate: unknown
 ): ValidationResult<ResumeFactManifest> {
   try {
     const expectedSnapshot = snapshotOwnedData(expected);
@@ -265,9 +308,7 @@ export function compareResumeFactManifests(
   }
 }
 
-function inspectApprovedResumeProfile(
-  source: FactApprovedProfile,
-): ResumeProfile | null {
+function inspectApprovedResumeProfile(source: FactApprovedProfile): ResumeProfile | null {
   const snapshot = snapshotOwnedData(source);
   if (!snapshot.ok || !isPlainRecord(snapshot.value)) {
     return null;
@@ -287,9 +328,7 @@ function inspectApprovedResumeProfile(
     return null;
   }
 
-  const validation = validateProfile(
-    sourceRecord.profile as unknown as ProfileData,
-  );
+  const validation = validateProfile(sourceRecord.profile as unknown as ProfileData);
   if (!validation.ok) {
     return null;
   }
@@ -337,29 +376,15 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
   };
 
   const intro = addSection(state, 'intro-contact', 1);
-  addStringFact(
-    state,
-    intro,
-    null,
-    profile.identity.name,
-    'profile.identity.name',
-    'text',
-  );
-  addStringFact(
-    state,
-    intro,
-    null,
-    profile.identity.headline,
-    'profile.identity.headline',
-    'text',
-  );
+  addStringFact(state, intro, null, profile.identity.name, 'profile.identity.name', 'text');
+  addStringFact(state, intro, null, profile.identity.headline, 'profile.identity.headline', 'text');
   addStringFact(
     state,
     intro,
     null,
     profile.resumeSummary,
     'profile.narrative.resumeSummary',
-    'text',
+    'text'
   );
   addContentBlocks(
     state,
@@ -367,49 +392,35 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
     null,
     profile.detailedIntro,
     'profile.narrative.detailedIntro',
-    true,
+    true
   );
-  addStringFact(
-    state,
-    intro,
-    null,
-    profile.contactActions.email,
-    'profile.contact.email',
-    'email',
-  );
+  addStringFact(state, intro, null, profile.contactActions.email, 'profile.contact.email', 'email');
   addStringFact(
     state,
     intro,
     null,
     profile.contactActions.github,
     'profile.contact.github',
-    'github-url',
+    'github-url'
   );
   addEvidenceLinks(
     state,
     intro,
     profile.contactActions.additionalLinks,
     'profile.contact.additionalLinks',
-    null,
+    null
   );
 
   const skills = addSection(state, 'skills', 2);
   for (const group of profile.skillGroups) {
-    const groupEntity = addEntity(
-      state,
-      skills,
-      'skill-group',
-      group.id,
-      group.order,
-      null,
-    );
+    const groupEntity = addEntity(state, skills, 'skill-group', group.id, group.order, null);
     addStringFact(
       state,
       skills,
       groupEntity,
       group.title,
       `profile.skillGroups[id=${group.id}].title`,
-      'text',
+      'text'
     );
 
     for (const skill of group.skills) {
@@ -419,7 +430,7 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
         'skill',
         skill.id,
         skill.order,
-        entityParent(groupEntity),
+        entityParent(groupEntity)
       );
       addStringFact(
         state,
@@ -427,7 +438,7 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
         skillEntity,
         skill.name,
         `profile.skillGroups[id=${group.id}].skills[id=${skill.id}].name`,
-        'text',
+        'text'
       );
     }
   }
@@ -440,54 +451,27 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
       'experience',
       experience.id,
       experience.order,
-      null,
+      null
     );
     const base = `profile.experiences[id=${experience.id}]`;
-    addStringFact(
-      state,
-      highlights,
-      entity,
-      experience.role,
-      `${base}.role`,
-      'text',
-    );
+    addStringFact(state, highlights, entity, experience.role, `${base}.role`, 'text');
     addStringFact(
       state,
       highlights,
       entity,
       experience.organization,
       `${base}.organization`,
-      'text',
+      'text'
     );
-    addPeriodFact(
-      state,
-      highlights,
-      entity,
-      experience.period,
-      `${base}.period`,
-    );
-    addStringFact(
-      state,
-      highlights,
-      entity,
-      experience.summary,
-      `${base}.summary`,
-      'text',
-    );
-    addContentBlocks(
-      state,
-      highlights,
-      entity,
-      experience.details,
-      `${base}.details`,
-      true,
-    );
+    addPeriodFact(state, highlights, entity, experience.period, `${base}.period`);
+    addStringFact(state, highlights, entity, experience.summary, `${base}.summary`, 'text');
+    addContentBlocks(state, highlights, entity, experience.details, `${base}.details`, true);
     addEvidenceLinks(
       state,
       highlights,
       experience.evidence,
       `${base}.evidence`,
-      entityParent(entity),
+      entityParent(entity)
     );
   }
 
@@ -498,78 +482,31 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
       'achievement',
       achievement.id,
       achievement.order,
-      null,
+      null
     );
     const base = `profile.achievements[id=${achievement.id}]`;
-    addStringFact(
-      state,
-      highlights,
-      entity,
-      achievement.title,
-      `${base}.title`,
-      'text',
-    );
+    addStringFact(state, highlights, entity, achievement.title, `${base}.title`, 'text');
     if (achievement.period !== undefined) {
-      addPeriodFact(
-        state,
-        highlights,
-        entity,
-        achievement.period,
-        `${base}.period`,
-      );
+      addPeriodFact(state, highlights, entity, achievement.period, `${base}.period`);
     }
-    addStringFact(
-      state,
-      highlights,
-      entity,
-      achievement.summary,
-      `${base}.summary`,
-      'text',
-    );
-    addContentBlocks(
-      state,
-      highlights,
-      entity,
-      achievement.details,
-      `${base}.details`,
-      true,
-    );
+    addStringFact(state, highlights, entity, achievement.summary, `${base}.summary`, 'text');
+    addContentBlocks(state, highlights, entity, achievement.details, `${base}.details`, true);
     addEvidenceLinks(
       state,
       highlights,
       achievement.evidence,
       `${base}.evidence`,
-      entityParent(entity),
+      entityParent(entity)
     );
   }
 
   const projects = addSection(state, 'project-summaries', 4);
   for (const project of profile.projectSummaries) {
-    const entity = addEntity(
-      state,
-      projects,
-      'project',
-      project.id,
-      project.order,
-      null,
-    );
+    const entity = addEntity(state, projects, 'project', project.id, project.order, null);
     const base = `profile.projects[id=${project.id}]`;
-    addStringFact(
-      state,
-      projects,
-      entity,
-      project.title,
-      `${base}.title`,
-      'text',
-    );
+    addStringFact(state, projects, entity, project.title, `${base}.title`, 'text');
     if (project.period !== undefined) {
-      addPeriodFact(
-        state,
-        projects,
-        entity,
-        project.period,
-        `${base}.period`,
-      );
+      addPeriodFact(state, projects, entity, project.period, `${base}.period`);
     }
     addStringFact(
       state,
@@ -577,8 +514,11 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
       entity,
       project.outcomeSummary,
       `${base}.outcomeSummary`,
-      'text',
+      'text'
     );
+    if (project.details !== undefined) {
+      addContentBlocks(state, projects, entity, project.details, `${base}.resumeDetails`, true);
+    }
   }
 
   if (profile.education !== undefined) {
@@ -590,17 +530,10 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
         'education',
         education.id,
         education.order,
-        null,
+        null
       );
       const base = `profile.education[id=${education.id}]`;
-      addStringFact(
-        state,
-        educationSection,
-        entity,
-        education.title,
-        `${base}.title`,
-        'text',
-      );
+      addStringFact(state, educationSection, entity, education.title, `${base}.title`, 'text');
       if (education.subtitle !== undefined) {
         addStringFact(
           state,
@@ -608,17 +541,11 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
           entity,
           education.subtitle,
           `${base}.subtitle`,
-          'text',
+          'text'
         );
       }
       if (education.period !== undefined) {
-        addPeriodFact(
-          state,
-          educationSection,
-          entity,
-          education.period,
-          `${base}.period`,
-        );
+        addPeriodFact(state, educationSection, entity, education.period, `${base}.period`);
       }
       addContentBlocks(
         state,
@@ -626,74 +553,23 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
         entity,
         education.details,
         `${base}.details`,
-        false,
+        false
       );
       addEvidenceLinks(
         state,
         educationSection,
         education.evidence,
         `${base}.evidence`,
-        entityParent(entity),
+        entityParent(entity)
       );
     }
   }
 
+  if (profile.credentials !== undefined) {
+    addCertificationSection(state, addSection(state, 'credentials', 6), profile.credentials);
+  }
   if (profile.certifications !== undefined) {
-    const certificationSection = addSection(state, 'certifications', 6);
-    for (const certification of profile.certifications) {
-      const entity = addEntity(
-        state,
-        certificationSection,
-        'certification',
-        certification.id,
-        certification.order,
-        null,
-      );
-      const base =
-        `profile.certifications[id=${certification.id}]`;
-      addStringFact(
-        state,
-        certificationSection,
-        entity,
-        certification.title,
-        `${base}.title`,
-        'text',
-      );
-      if (certification.issuer !== undefined) {
-        addStringFact(
-          state,
-          certificationSection,
-          entity,
-          certification.issuer,
-          `${base}.issuer`,
-          'text',
-        );
-      }
-      if (certification.period !== undefined) {
-        addPeriodFact(
-          state,
-          certificationSection,
-          entity,
-          certification.period,
-          `${base}.period`,
-        );
-      }
-      addContentBlocks(
-        state,
-        certificationSection,
-        entity,
-        certification.details,
-        `${base}.details`,
-        false,
-      );
-      addEvidenceLinks(
-        state,
-        certificationSection,
-        certification.evidence,
-        `${base}.evidence`,
-        entityParent(entity),
-      );
-    }
+    addCertificationSection(state, addSection(state, 'certifications', 7), profile.certifications);
   }
 
   return Object.freeze({
@@ -703,10 +579,65 @@ function buildManifestParts(profile: ResumeProfile): ManifestParts {
   });
 }
 
+/** 자격증 and 어학 자격 share one entry layout and fact order (BR4.3). */
+function addCertificationSection(
+  state: MutableManifest,
+  certificationSection: SectionContext,
+  certifications: NonNullable<ResumeProfile['certifications']>
+): void {
+  for (const certification of certifications) {
+    const entity = addEntity(
+      state,
+      certificationSection,
+      'certification',
+      certification.id,
+      certification.order,
+      null
+    );
+    const base = `profile.${certificationSection.key}[id=${certification.id}]`;
+    addStringFact(
+      state,
+      certificationSection,
+      entity,
+      certification.title,
+      `${base}.title`,
+      'text'
+    );
+    if (certification.issuer !== undefined) {
+      addStringFact(
+        state,
+        certificationSection,
+        entity,
+        certification.issuer,
+        `${base}.issuer`,
+        'text'
+      );
+    }
+    if (certification.period !== undefined) {
+      addPeriodFact(state, certificationSection, entity, certification.period, `${base}.period`);
+    }
+    addContentBlocks(
+      state,
+      certificationSection,
+      entity,
+      certification.details,
+      `${base}.details`,
+      false
+    );
+    addEvidenceLinks(
+      state,
+      certificationSection,
+      certification.evidence,
+      `${base}.evidence`,
+      entityParent(entity)
+    );
+  }
+}
+
 function addSection(
   state: MutableManifest,
   key: ResumeSectionKey,
-  order: ResumeSectionRank,
+  order: ResumeSectionRank
 ): SectionContext {
   const canonical = RESUME_SECTION_ORDER[order - 1];
   if (canonical?.key !== key || canonical.order !== order) {
@@ -724,7 +655,7 @@ function addEntity<Kind extends EntityKind>(
   kind: Kind,
   id: EntityId<Kind>,
   order: DisplayOrder,
-  parent: ResumeEntityParent | null,
+  parent: ResumeEntityParent | null
 ): ResumeEntityIdentity {
   assertIdentifier(id);
   assertDisplayOrder(order);
@@ -752,14 +683,12 @@ function addEntity<Kind extends EntityKind>(
               kind: parent.kind,
               id: parent.id,
             }),
-    }),
+    })
   );
   return entity;
 }
 
-function entityParent(
-  entity: ResumeEntityIdentity,
-): ResumeEntityParent {
+function entityParent(entity: ResumeEntityIdentity): ResumeEntityParent {
   return Object.freeze({
     kind: entity.kind,
     id: entity.id,
@@ -772,19 +701,11 @@ function addStringFact<Value extends string>(
   entity: ResumeEntityIdentity | null,
   fact: PublicFact<Value>,
   rawPath: string,
-  valueKind: Exclude<ResumeManifestValueKind, 'period'>,
+  valueKind: Exclude<ResumeManifestValueKind, 'period'>
 ): void {
   assertFact(fact);
   assertNormalizedString(fact.value);
-  addEntry(
-    state,
-    section,
-    entity,
-    fact.factId,
-    rawPath,
-    valueKind,
-    fact.value,
-  );
+  addEntry(state, section, entity, fact.factId, rawPath, valueKind, fact.value);
 }
 
 function addPeriodFact(
@@ -792,18 +713,10 @@ function addPeriodFact(
   section: SectionContext,
   entity: ResumeEntityIdentity,
   fact: PublicFact<Period>,
-  rawPath: string,
+  rawPath: string
 ): void {
   assertFact(fact);
-  addEntry(
-    state,
-    section,
-    entity,
-    fact.factId,
-    rawPath,
-    'period',
-    serializePeriod(fact.value),
-  );
+  addEntry(state, section, entity, fact.factId, rawPath, 'period', serializePeriod(fact.value));
 }
 
 function addContentBlocks(
@@ -812,7 +725,7 @@ function addContentBlocks(
   entity: ResumeEntityIdentity | null,
   blocks: readonly ContentBlock[],
   base: string,
-  required: boolean,
+  required: boolean
 ): void {
   assertDenseArray(blocks);
   if (required && blocks.length === 0) {
@@ -823,14 +736,7 @@ function addContentBlocks(
     assertPlainRecord(block);
     if (block.tag === 'paragraph') {
       assertExactKeys(block, ['tag', 'text']);
-      addStringFact(
-        state,
-        section,
-        entity,
-        block.text,
-        `${base}[${blockIndex}].text`,
-        'text',
-      );
+      addStringFact(state, section, entity, block.text, `${base}[${blockIndex}].text`, 'text');
       return;
     }
 
@@ -852,7 +758,7 @@ function addContentBlocks(
         entity,
         item,
         `${base}[${blockIndex}].items[${itemIndex}]`,
-        'text',
+        'text'
       );
     });
   });
@@ -863,36 +769,16 @@ function addEvidenceLinks(
   section: SectionContext,
   links: readonly EvidenceLink[],
   base: string,
-  parent: ResumeEntityParent | null,
+  parent: ResumeEntityParent | null
 ): void {
   assertStrictOrder(links);
 
   for (const link of links) {
     assertExactKeys(link, ['id', 'order', 'label', 'destination']);
-    const entity = addEntity(
-      state,
-      section,
-      'evidence-link',
-      link.id,
-      link.order,
-      parent,
-    );
+    const entity = addEntity(state, section, 'evidence-link', link.id, link.order, parent);
     const linkBase = `${base}[id=${link.id}]`;
-    addStringFact(
-      state,
-      section,
-      entity,
-      link.label,
-      `${linkBase}.label`,
-      'text',
-    );
-    addDestinationFact(
-      state,
-      section,
-      entity,
-      link.destination,
-      `${linkBase}.destination`,
-    );
+    addStringFact(state, section, entity, link.label, `${linkBase}.label`, 'text');
+    addDestinationFact(state, section, entity, link.destination, `${linkBase}.destination`);
   }
 }
 
@@ -901,7 +787,7 @@ function addDestinationFact(
   section: SectionContext,
   entity: ResumeEntityIdentity,
   fact: EvidenceLink['destination'],
-  rawPath: string,
+  rawPath: string
 ): void {
   assertFact(fact);
   assertPlainRecord(fact.value);
@@ -909,27 +795,11 @@ function addDestinationFact(
   assertNormalizedString(fact.value.value);
 
   if (fact.value.tag === 'external') {
-    addEntry(
-      state,
-      section,
-      entity,
-      fact.factId,
-      rawPath,
-      'external-url',
-      fact.value.value,
-    );
+    addEntry(state, section, entity, fact.factId, rawPath, 'external-url', fact.value.value);
     return;
   }
   if (fact.value.tag === 'internal') {
-    addEntry(
-      state,
-      section,
-      entity,
-      fact.factId,
-      rawPath,
-      'internal-path',
-      fact.value.value,
-    );
+    addEntry(state, section, entity, fact.factId, rawPath, 'internal-path', fact.value.value);
     return;
   }
   throw new TypeError('Invalid résumé evidence destination.');
@@ -942,7 +812,7 @@ function addEntry(
   factId: FactId,
   rawPath: string,
   valueKind: ResumeManifestValueKind,
-  normalizedValue: string,
+  normalizedValue: string
 ): void {
   assertIdentifier(factId);
   if (state.factIds.has(factId)) {
@@ -973,7 +843,7 @@ function addEntry(
       path,
       valueKind,
       normalizedValue,
-    }),
+    })
   );
 }
 
@@ -989,52 +859,36 @@ function serializePeriod(period: Period): string {
   }
 
   const end = serializeDatePoint(period.end);
-  if (
-    period.start.tag !== period.end.tag ||
-    period.end.value < period.start.value
-  ) {
+  if (period.start.tag !== period.end.tag || period.end.value < period.start.value) {
     throw new TypeError('Invalid résumé period range.');
   }
   return `start:${start}|end:${end}`;
 }
 
-function serializeDatePoint(
-  point: Period['start'],
-): string {
+function serializeDatePoint(point: Period['start']): string {
   assertPlainRecord(point);
   assertExactKeys(point, ['tag', 'value']);
 
-  if (point.tag === 'year' && YEAR_PATTERN.test(point.value)) {
-    return `year:${point.value}`;
+  if (!isValidDatePoint(point.tag, point.value)) {
+    throw new TypeError('Invalid résumé period point.');
   }
-  if (
-    point.tag === 'year-month' &&
-    YEAR_MONTH_PATTERN.test(point.value)
-  ) {
-    return `year-month:${point.value}`;
-  }
-  throw new TypeError('Invalid résumé period point.');
+  return `${point.tag}:${point.value}`;
 }
 
 function assertResumeProfileShape(profile: ResumeProfile): void {
   assertPlainRecord(profile);
   const optionalKeys: string[] = [];
-  if (hasOwn(profile, 'education')) {
-    optionalKeys.push('education');
-  }
-  if (hasOwn(profile, 'certifications')) {
-    optionalKeys.push('certifications');
+  for (const key of ['education', 'credentials', 'certifications'] as const) {
+    if (hasOwn(profile, key)) {
+      optionalKeys.push(key);
+    }
   }
   assertExactKeys(profile, [...RESUME_BASE_KEYS, ...optionalKeys]);
 
   assertPlainRecord(profile.identity);
   assertExactKeys(profile.identity, ['name', 'headline']);
   assertPlainRecord(profile.contactActions);
-  assertExactKeys(profile.contactActions, [
-    'email',
-    'github',
-    'additionalLinks',
-  ]);
+  assertExactKeys(profile.contactActions, ['email', 'github', 'additionalLinks']);
 
   assertDenseArray(profile.detailedIntro);
   if (profile.detailedIntro.length === 0) {
@@ -1077,23 +931,23 @@ function assertResumeProfileShape(profile: ResumeProfile): void {
     assertOptionalEntityKeys(
       achievement,
       ['id', 'order', 'title', 'summary', 'details', 'evidence'],
-      ['period'],
+      ['period']
     );
   }
 
   assertStrictOrder(profile.projectSummaries);
-  if (
-    profile.projectSummaries.length < 3 ||
-    profile.projectSummaries.length > 6
-  ) {
+  if (profile.projectSummaries.length < 1 || profile.projectSummaries.length > 6) {
     throw new TypeError('Résumé project summary count is invalid.');
   }
   for (const project of profile.projectSummaries) {
     assertOptionalEntityKeys(
       project,
       ['id', 'order', 'title', 'outcomeSummary'],
-      ['period'],
+      ['period', 'details']
     );
+    if (hasOwn(project, 'details') && project.details === undefined) {
+      throw new TypeError('Résumé project details cannot be explicitly undefined.');
+    }
   }
 
   if (hasOwn(profile, 'education')) {
@@ -1108,26 +962,34 @@ function assertResumeProfileShape(profile: ResumeProfile): void {
       assertOptionalEntityKeys(
         education,
         ['id', 'order', 'title', 'details', 'evidence'],
-        ['subtitle', 'period'],
+        ['subtitle', 'period']
       );
     }
   }
 
-  if (hasOwn(profile, 'certifications')) {
-    if (profile.certifications === undefined) {
-      throw new TypeError(
-        'Résumé certifications cannot be explicitly undefined.',
-      );
+  for (const key of ['credentials', 'certifications'] as const) {
+    assertCertificationSectionShape(profile, key);
+  }
+}
+
+function assertCertificationSectionShape(
+  profile: ResumeProfile,
+  key: 'credentials' | 'certifications'
+): void {
+  if (hasOwn(profile, key)) {
+    const certifications = profile[key];
+    if (certifications === undefined) {
+      throw new TypeError('Résumé certifications cannot be explicitly undefined.');
     }
-    assertStrictOrder(profile.certifications);
-    if (profile.certifications.length === 0) {
+    assertStrictOrder(certifications);
+    if (certifications.length === 0) {
       throw new TypeError('Résumé certification section is empty.');
     }
-    for (const certification of profile.certifications) {
+    for (const certification of certifications) {
       assertOptionalEntityKeys(
         certification,
         ['id', 'order', 'title', 'details', 'evidence'],
-        ['issuer', 'period'],
+        ['issuer', 'period']
       );
     }
   }
@@ -1136,7 +998,7 @@ function assertResumeProfileShape(profile: ResumeProfile): void {
 function assertOptionalEntityKeys(
   value: object,
   required: readonly string[],
-  optional: readonly string[],
+  optional: readonly string[]
 ): void {
   const presentOptional = optional.filter((key) => hasOwn(value, key));
   for (const key of presentOptional) {
@@ -1152,9 +1014,9 @@ function assertOptionalEntityKeys(
   assertExactKeys(value, [...required, ...presentOptional]);
 }
 
-function assertStrictOrder<
-  Value extends Readonly<{ id: string; order: number }>,
->(values: readonly Value[]): void {
+function assertStrictOrder<Value extends Readonly<{ id: string; order: number }>>(
+  values: readonly Value[]
+): void {
   assertDenseArray(values);
   let previous = 0;
   for (const value of values) {
@@ -1168,9 +1030,7 @@ function assertStrictOrder<
   }
 }
 
-function assertFact<Value>(
-  fact: PublicFact<Value>,
-): void {
+function assertFact<Value>(fact: PublicFact<Value>): void {
   assertPlainRecord(fact);
   assertExactKeys(fact, ['factId', 'value']);
   assertIdentifier(fact.factId);
@@ -1188,50 +1048,37 @@ function assertNormalizedString(value: unknown): asserts value is string {
   }
 }
 
-function assertDisplayOrder(
-  value: unknown,
-): asserts value is DisplayOrder {
+function assertDisplayOrder(value: unknown): asserts value is DisplayOrder {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) {
     throw new TypeError('Invalid résumé display order.');
   }
 }
 
-function assertIdentifier(
-  value: unknown,
-): asserts value is FactId {
+function assertIdentifier(value: unknown): asserts value is FactId {
   if (typeof value !== 'string' || !IDENTIFIER_PATTERN.test(value)) {
     throw new TypeError('Invalid résumé stable identifier.');
   }
 }
 
-function assertPlainRecord(
-  value: unknown,
-): asserts value is OwnRecord {
+function assertPlainRecord(value: unknown): asserts value is OwnRecord {
   if (!isPlainRecord(value)) {
     throw new TypeError('Expected a plain résumé record.');
   }
 }
 
-function assertDenseArray(
-  value: unknown,
-): asserts value is readonly unknown[] {
+function assertDenseArray(value: unknown): asserts value is readonly unknown[] {
   if (!Array.isArray(value)) {
     throw new TypeError('Expected a résumé array.');
   }
 }
 
-function assertExactKeys(
-  value: object,
-  keys: readonly string[],
-): void {
+function assertExactKeys(value: object, keys: readonly string[]): void {
   if (!hasExactKeys(value, keys)) {
     throw new TypeError('Unexpected résumé record shape.');
   }
 }
 
-function isResumeManifestSnapshot(
-  value: unknown,
-): boolean {
+function isResumeManifestSnapshot(value: unknown): boolean {
   if (
     !isPlainRecord(value) ||
     !hasExactKeys(value, [
@@ -1242,15 +1089,9 @@ function isResumeManifestSnapshot(
       'entries',
       'fingerprint',
     ]) ||
-    value.schemaVersion !== RESUME_MANIFEST_SCHEMA_VERSION ||
-    !isCanonicalDigestSnapshot(
-      value.sourceIdentity,
-      PROFILE_SOURCE_DIGEST_DOMAIN,
-    ) ||
-    !isCanonicalDigestSnapshot(
-      value.fingerprint,
-      RESUME_FACT_MANIFEST_DIGEST_DOMAIN,
-    ) ||
+    resumeSectionOrderForSchema(value.schemaVersion) === undefined ||
+    !isCanonicalDigestSnapshot(value.sourceIdentity, PROFILE_SOURCE_DIGEST_DOMAIN) ||
+    !isCanonicalDigestSnapshot(value.fingerprint, RESUME_FACT_MANIFEST_DIGEST_DOMAIN) ||
     !Array.isArray(value.sectionOrder) ||
     !Array.isArray(value.entityOrder) ||
     !Array.isArray(value.entries)
@@ -1258,8 +1099,10 @@ function isResumeManifestSnapshot(
     return false;
   }
 
+  // A record is read against the order of its own schema version (BR6.2).
+  const schemaOrder = resumeSectionOrderForSchema(value.schemaVersion) ?? [];
   const sections = value.sectionOrder;
-  if (sections.length < 4 || sections.length > 6) {
+  if (sections.length < 4 || sections.length > schemaOrder.length) {
     return false;
   }
   const presentSections = new Map<string, number>();
@@ -1270,7 +1113,7 @@ function isResumeManifestSnapshot(
       !hasExactKeys(section, ['key', 'order']) ||
       typeof section.key !== 'string' ||
       typeof section.order !== 'number' ||
-      !isResumeSection(section.key, section.order)
+      !isResumeSection(schemaOrder, section.key, section.order)
     ) {
       return false;
     }
@@ -1278,14 +1121,10 @@ function isResumeManifestSnapshot(
       return false;
     }
     const previousOrder =
-      index === 0 || !isPlainRecord(sections[index - 1])
-        ? 0
-        : sections[index - 1].order;
+      index === 0 || !isPlainRecord(sections[index - 1]) ? 0 : sections[index - 1].order;
     if (
       index >= 4 &&
-      (typeof previousOrder !== 'number' ||
-        section.order <= previousOrder ||
-        section.order < 5)
+      (typeof previousOrder !== 'number' || section.order <= previousOrder || section.order < 5)
     ) {
       return false;
     }
@@ -1296,14 +1135,7 @@ function isResumeManifestSnapshot(
   for (const entity of value.entityOrder) {
     if (
       !isPlainRecord(entity) ||
-      !hasExactKeys(entity, [
-        'sectionKey',
-        'sectionOrder',
-        'kind',
-        'id',
-        'order',
-        'parent',
-      ]) ||
+      !hasExactKeys(entity, ['sectionKey', 'sectionOrder', 'kind', 'id', 'order', 'parent']) ||
       !isEntityKind(entity.kind) ||
       !isIdentifier(entity.id) ||
       !isPositiveInteger(entity.order) ||
@@ -1361,18 +1193,10 @@ function isResumeManifestSnapshot(
   return value.entries.length > 0;
 }
 
-function isCanonicalDigestSnapshot(
-  value: unknown,
-  domain: string,
-): boolean {
+function isCanonicalDigestSnapshot(value: unknown, domain: string): boolean {
   return (
     isPlainRecord(value) &&
-    hasExactKeys(value, [
-      'domain',
-      'schemaVersion',
-      'algorithm',
-      'digest',
-    ]) &&
+    hasExactKeys(value, ['domain', 'schemaVersion', 'algorithm', 'digest']) &&
     value.domain === domain &&
     value.schemaVersion === 1 &&
     value.algorithm === 'sha256' &&
@@ -1414,9 +1238,7 @@ function isEntityKind(value: unknown): value is EntityKind {
   );
 }
 
-function isManifestValueKind(
-  value: unknown,
-): value is ResumeManifestValueKind {
+function isManifestValueKind(value: unknown): value is ResumeManifestValueKind {
   return (
     value === 'text' ||
     value === 'email' ||
@@ -1428,12 +1250,11 @@ function isManifestValueKind(
 }
 
 function isResumeSection(
+  schemaOrder: readonly ResumeSectionIdentity[],
   key: string,
-  order: unknown,
+  order: unknown
 ): boolean {
-  return RESUME_SECTION_ORDER.some(
-    (section) => section.key === key && section.order === order,
-  );
+  return schemaOrder.some((section) => section.key === key && section.order === order);
 }
 
 function snapshotOwnedData(value: unknown): SnapshotResult {
@@ -1444,15 +1265,8 @@ function snapshotOwnedData(value: unknown): SnapshotResult {
   }
 }
 
-function snapshotOwnedDataInternal(
-  value: unknown,
-  ancestors: WeakSet<object>,
-): SnapshotResult {
-  if (
-    value === null ||
-    typeof value === 'string' ||
-    typeof value === 'boolean'
-  ) {
+function snapshotOwnedDataInternal(value: unknown, ancestors: WeakSet<object>): SnapshotResult {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') {
     return Object.freeze({ ok: true, value });
   }
   if (typeof value === 'number') {
@@ -1472,10 +1286,7 @@ function snapshotOwnedDataInternal(
   return result;
 }
 
-function snapshotArray(
-  value: readonly unknown[],
-  ancestors: WeakSet<object>,
-): SnapshotResult {
+function snapshotArray(value: readonly unknown[], ancestors: WeakSet<object>): SnapshotResult {
   const lengthDescriptor = Object.getOwnPropertyDescriptor(value, 'length');
   if (
     lengthDescriptor === undefined ||
@@ -1492,9 +1303,7 @@ function snapshotArray(
   if (
     keys.length !== length + 1 ||
     keys.some(
-      (key) =>
-        typeof key !== 'string' ||
-        (key !== 'length' && !/^(?:0|[1-9]\d*)$/.test(key)),
+      (key) => typeof key !== 'string' || (key !== 'length' && !/^(?:0|[1-9]\d*)$/.test(key))
     )
   ) {
     return Object.freeze({ ok: false });
@@ -1523,20 +1332,14 @@ function snapshotArray(
   });
 }
 
-function snapshotRecord(
-  value: object,
-  ancestors: WeakSet<object>,
-): SnapshotResult {
+function snapshotRecord(value: object, ancestors: WeakSet<object>): SnapshotResult {
   const prototype = Object.getPrototypeOf(value);
   if (prototype !== Object.prototype && prototype !== null) {
     return Object.freeze({ ok: false });
   }
 
   const keys = Reflect.ownKeys(value);
-  if (
-    keys.length > 1_000 ||
-    keys.some((key) => typeof key !== 'string')
-  ) {
+  if (keys.length > 1_000 || keys.some((key) => typeof key !== 'string')) {
     return Object.freeze({ ok: false });
   }
 
@@ -1566,19 +1369,11 @@ function snapshotRecord(
   });
 }
 
-function deepStructuralEqual(
-  left: unknown,
-  right: unknown,
-): boolean {
+function deepStructuralEqual(left: unknown, right: unknown): boolean {
   if (Object.is(left, right)) {
     return true;
   }
-  if (
-    left === null ||
-    right === null ||
-    typeof left !== 'object' ||
-    typeof right !== 'object'
-  ) {
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') {
     return false;
   }
   if (Array.isArray(left) || Array.isArray(right)) {
@@ -1586,32 +1381,21 @@ function deepStructuralEqual(
       Array.isArray(left) &&
       Array.isArray(right) &&
       left.length === right.length &&
-      left.every((value, index) =>
-        deepStructuralEqual(value, right[index]),
-      )
+      left.every((value, index) => deepStructuralEqual(value, right[index]))
     );
   }
 
   const leftKeys = Object.keys(left);
   const rightKeys = Object.keys(right);
-  if (
-    leftKeys.length !== rightKeys.length ||
-    leftKeys.some((key) => !hasOwn(right, key))
-  ) {
+  if (leftKeys.length !== rightKeys.length || leftKeys.some((key) => !hasOwn(right, key))) {
     return false;
   }
   return leftKeys.every((key) =>
-    deepStructuralEqual(
-      (left as OwnRecord)[key],
-      (right as OwnRecord)[key],
-    ),
+    deepStructuralEqual((left as OwnRecord)[key], (right as OwnRecord)[key])
   );
 }
 
-function hasExactKeys(
-  value: object,
-  expected: readonly string[],
-): boolean {
+function hasExactKeys(value: object, expected: readonly string[]): boolean {
   const keys = Reflect.ownKeys(value);
   return (
     keys.length === expected.length &&
@@ -1643,9 +1427,7 @@ function isSha256(value: unknown): value is string {
 function isTimestamp(value: unknown): value is string {
   return (
     typeof value === 'string' &&
-    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
-      value,
-    ) &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(value) &&
     Number.isFinite(Date.parse(value))
   );
 }
@@ -1654,9 +1436,7 @@ function isPositiveInteger(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
-function freezeArray<Value>(
-  values: readonly Value[],
-): readonly Value[] {
+function freezeArray<Value>(values: readonly Value[]): readonly Value[] {
   return Object.freeze([...values]);
 }
 
@@ -1671,31 +1451,16 @@ function deepFreezeOwned<Value>(value: Value): Value {
 }
 
 function sourceFailure(): ValidationResult<never> {
-  return failure(
-    createValidationIssue(
-      'document.source.invalid',
-      'profile.document.source',
-    ),
-  );
+  return failure(createValidationIssue('document.source.invalid', 'profile.document.source'));
 }
 
 function parityFailure(): ValidationResult<never> {
-  return failure(
-    createValidationIssue(
-      'document.parity',
-      'profile.document.parity',
-    ),
-  );
+  return failure(createValidationIssue('document.parity', 'profile.document.parity'));
 }
 
-function failure(
-  issue: ValidationIssue,
-): ValidationResult<never> {
+function failure(issue: ValidationIssue): ValidationResult<never> {
   return Object.freeze({
     ok: false,
-    issues: Object.freeze([issue]) as readonly [
-      ValidationIssue,
-      ...ValidationIssue[],
-    ],
+    issues: Object.freeze([issue]) as readonly [ValidationIssue, ...ValidationIssue[]],
   });
 }

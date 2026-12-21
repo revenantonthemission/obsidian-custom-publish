@@ -3,7 +3,7 @@ use obsidian_press::transform::transform_content;
 use std::path::Path;
 
 fn fixture_setup() -> obsidian_press::types::VaultIndex {
-    scan_vault(Path::new("../fixtures/vault")).unwrap()
+    scan_vault(Path::new("../fixtures/vault/Notes")).unwrap()
 }
 
 #[test]
@@ -176,5 +176,110 @@ fn test_non_hub_file_wikilinks_not_augmented() {
     assert!(
         !result.contains("hub-child-date"),
         "Non-hub post should not have hub-child-date elements, got:\n{result}"
+    );
+}
+
+#[test]
+fn red_marker_renders_with_class_in_fixture() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    assert!(
+        result.contains(r#"<mark class="hl-red">red highlight</mark>"#),
+        "red marker should render with hl-red class, got:\n{result}"
+    );
+    assert!(
+        !result.contains("==🔴red highlight=="),
+        "marker character should not remain, got:\n{result}"
+    );
+}
+
+#[test]
+fn all_six_markers_render_with_correct_classes() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    let cases = [
+        ("🔴", "hl-red", "red highlight"),
+        ("🟠", "hl-orange", "orange highlight"),
+        ("🟡", "hl-yellow", "yellow highlight"),
+        ("🟢", "hl-green", "green highlight"),
+        ("🔵", "hl-blue", "blue highlight"),
+        ("🟣", "hl-purple", "purple highlight"),
+    ];
+    for (marker, class, text) in cases {
+        let expected = format!(r#"<mark class="{class}">{text}</mark>"#);
+        assert!(
+            result.contains(&expected),
+            "marker {marker} should render as {expected}, got:\n{result}"
+        );
+        assert!(
+            !result.contains(&format!("=={marker}{text}==")),
+            "marker character should not remain for {marker}, got:\n{result}"
+        );
+    }
+}
+
+#[test]
+fn fixture_highlight_link_count_unchanged() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    // The highlighted link must still render as a link inside a mark, count = 1.
+    let link_mark = "<mark>[Simple Post](/posts/simple-post/)</mark>";
+    let count = result.matches(link_mark).count();
+    assert_eq!(
+        count, 1,
+        "highlighted link count must remain 1, got {count}, result:\n{result}"
+    );
+}
+
+#[test]
+fn equals_containing_highlight_converts() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    assert!(
+        result.contains(r#"<mark>changed=0</mark>"#),
+        "==changed=0== should render as <mark>changed=0</mark>, got:\n{result}"
+    );
+    assert!(
+        !result.contains("==changed=0=="),
+        "marker delimiters should not remain"
+    );
+}
+
+#[test]
+fn body_starting_with_equals_converts() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    assert!(
+        result.contains(r#"<mark>=x</mark>"#),
+        "===x== should render <mark>=x</mark>"
+    );
+    assert!(!result.contains("===x=="));
+}
+
+#[test]
+fn adjacent_pairs_match_independently() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    assert!(
+        result.contains(r#"<mark>a</mark><mark>b</mark>"#),
+        "==a====b== should render two adjacent marks, got:\n{result}"
+    );
+}
+
+#[test]
+fn empty_body_stays_literal() {
+    let index = fixture_setup();
+    let post_idx = index.slug_map["post-with-formatting"];
+    let result = transform_content(&index, post_idx);
+    assert!(result.contains("===="), "==== should stay literal");
+    assert!(
+        !result.contains("<mark></mark>"),
+        "no empty mark should be emitted"
     );
 }

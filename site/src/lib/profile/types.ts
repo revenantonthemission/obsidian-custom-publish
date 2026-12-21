@@ -93,7 +93,13 @@ export interface YearMonthPoint {
   readonly value: string;
 }
 
-export type DatePoint = YearPoint | YearMonthPoint;
+/** A real calendar day, stored as ISO `YYYY-MM-DD` and displayed with dots (BR1.1, BR3.1). */
+export interface FullDatePoint {
+  readonly tag: 'date';
+  readonly value: string;
+}
+
+export type DatePoint = YearPoint | YearMonthPoint | FullDatePoint;
 
 export interface PresentPeriodEnd {
   readonly tag: 'present';
@@ -130,9 +136,7 @@ export interface InternalLinkDestination {
   readonly value: InternalEvidencePath;
 }
 
-export type LinkDestination =
-  | ExternalLinkDestination
-  | InternalLinkDestination;
+export type LinkDestination = ExternalLinkDestination | InternalLinkDestination;
 
 export type ProfileEntityReference =
   | Readonly<{
@@ -209,6 +213,7 @@ export interface Project {
   readonly title: PublicFact<SingleLineText>;
   readonly period?: PublicFact<Period>;
   readonly outcomeSummary: PublicFact<KoreanSingleLineText>;
+  readonly resumeDetails?: ContentBlocks;
   readonly problem: ContentBlocks;
   readonly role: ContentBlocks;
   readonly keyDecisions: ContentBlocks;
@@ -247,7 +252,12 @@ export interface ProfileData {
   readonly experiences: readonly Experience[];
   readonly achievements: readonly Achievement[];
   readonly projects: readonly Project[];
+  /** Optional résumé subset; source project order remains authoritative. */
+  readonly resumeProjectIds?: readonly EntityId<'project'>[];
   readonly education: readonly Education[];
+  /** Professional certificates, rendered as 자격증 (BR4.2). */
+  readonly credentials: readonly Certification[];
+  /** Language certificates, rendered as 어학 자격. An id is unique across both (BR4.1). */
   readonly certifications: readonly Certification[];
 }
 
@@ -294,15 +304,11 @@ export interface ResumeProjectSummary {
   readonly title: PublicFact<SingleLineText>;
   readonly period?: PublicFact<Period>;
   readonly outcomeSummary: PublicFact<KoreanSingleLineText>;
+  readonly details?: ContentBlocks;
 }
 
 export type ProjectDimensionKey =
-  | 'problem'
-  | 'role'
-  | 'keyDecisions'
-  | 'architecture'
-  | 'outcomes'
-  | 'lessons';
+  'problem' | 'role' | 'keyDecisions' | 'architecture' | 'outcomes' | 'lessons';
 
 export interface ProjectDimension<Key extends ProjectDimensionKey> {
   readonly key: Key;
@@ -339,6 +345,7 @@ export interface ResumeProfile {
   readonly achievements: readonly Achievement[];
   readonly projectSummaries: readonly ResumeProjectSummary[];
   readonly education?: NonEmptyReadonlyArray<Education>;
+  readonly credentials?: NonEmptyReadonlyArray<Certification>;
   readonly certifications?: NonEmptyReadonlyArray<Certification>;
 }
 

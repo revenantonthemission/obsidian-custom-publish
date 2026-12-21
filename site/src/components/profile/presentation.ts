@@ -1,6 +1,6 @@
 import { getProfileLocalNavigationState } from '../../lib/navigation.js';
 import { getPortfolioRole, selectPortfolioForRole } from '../../lib/profile/portfolio-roles.js';
-import type { PortfolioRoleId } from '../../lib/profile/portfolio-roles.js';
+import type { PortfolioRole, PortfolioRoleId } from '../../lib/profile/portfolio-roles.js';
 import type { NavigationState } from '../../lib/navigation.js';
 import type { ResumeDocumentLink } from '../../lib/profile/document-boundary.js';
 import type {
@@ -29,14 +29,11 @@ export type ProfileRouteIdentity =
     }>
   | Readonly<{
       route: 'portfolio';
-      pathname: '/portfolio' | '/portfolio/product-engineer';
-      label: 'Portfolio' | 'Product Engineer Portfolio';
+      pathname: PortfolioRole['pathname'];
+      label: PortfolioRole['title'];
     }>;
 
-export type ProfileLocalNavigationId =
-  | 'home'
-  | 'resume'
-  | 'portfolio';
+export type ProfileLocalNavigationId = 'home' | 'resume' | 'portfolio';
 
 export interface ProfileLocalNavigationItemView {
   readonly id: ProfileLocalNavigationId;
@@ -72,20 +69,11 @@ export interface PeriodView {
   readonly text: string;
 }
 
-export type ProfileActionTarget =
-  | 'email'
-  | 'external'
-  | 'internal'
-  | 'document';
+export type ProfileActionTarget = 'email' | 'external' | 'internal' | 'document';
 
 export interface ProfileActionView {
   readonly id: string;
-  readonly kind:
-    | 'email'
-    | 'github'
-    | 'additional'
-    | 'evidence'
-    | 'document';
+  readonly kind: 'email' | 'github' | 'additional' | 'evidence' | 'document';
   readonly target: ProfileActionTarget;
   readonly href: string;
   readonly label: string;
@@ -144,6 +132,7 @@ export interface ResumeProjectSummaryView {
   readonly title: TextFactView;
   readonly period?: PeriodView;
   readonly outcomeSummary: TextFactView;
+  readonly details: readonly TextBlockView[];
   readonly portfolioHref?: string;
 }
 
@@ -189,17 +178,22 @@ export type ResumeSectionView =
     }>
   | Readonly<{
       kind: 'projects';
-      heading: '대표 프로젝트 요약';
+      heading: '프로젝트';
       projects: readonly ResumeProjectSummaryView[];
     }>
   | Readonly<{
       kind: 'education';
-      heading: '교육';
+      heading: '학력';
       entries: readonly EducationView[];
     }>
   | Readonly<{
+      kind: 'credentials';
+      heading: '자격증';
+      entries: readonly CertificationView[];
+    }>
+  | Readonly<{
       kind: 'certifications';
-      heading: '자격';
+      heading: '어학 자격';
       entries: readonly CertificationView[];
     }>;
 
@@ -209,22 +203,11 @@ export interface ResumePresentation {
 }
 
 export type CaseStudyDimensionKey =
-  | 'problem'
-  | 'role'
-  | 'keyDecisions'
-  | 'architecture'
-  | 'outcomes'
-  | 'lessons';
+  'problem' | 'role' | 'keyDecisions' | 'architecture' | 'outcomes' | 'lessons';
 
 export interface CaseStudyDimensionView {
   readonly key: CaseStudyDimensionKey;
-  readonly heading:
-    | '문제'
-    | '역할'
-    | '핵심 결정'
-    | '구조'
-    | '결과'
-    | '배운 점';
+  readonly heading: '문제' | '역할' | '핵심 결정' | '구조' | '결과' | '배운 점';
   readonly blocks: readonly TextBlockView[];
 }
 
@@ -267,10 +250,7 @@ const PROFILE_ROUTE_IDENTITIES = Object.freeze({
     pathname: '/portfolio',
     label: 'Portfolio',
   }),
-} as const satisfies Record<
-  ProfileRouteIdentity['route'],
-  ProfileRouteIdentity
->);
+} as const satisfies Record<ProfileRouteIdentity['route'], ProfileRouteIdentity>);
 
 const LOCAL_NAVIGATION_IDS = Object.freeze({
   '/': 'home',
@@ -285,10 +265,7 @@ const DIMENSION_HEADINGS = Object.freeze({
   architecture: '구조',
   outcomes: '결과',
   lessons: '배운 점',
-} as const satisfies Record<
-  CaseStudyDimensionKey,
-  CaseStudyDimensionView['heading']
->);
+} as const satisfies Record<CaseStudyDimensionKey, CaseStudyDimensionView['heading']>);
 
 /**
  * Maps the already-validated résumé projection to a frozen semantic tree.
@@ -296,7 +273,7 @@ const DIMENSION_HEADINGS = Object.freeze({
  */
 export function buildResumePresentation(
   profile: ResumeProfile,
-  documentLink: ResumeDocumentLink,
+  documentLink?: ResumeDocumentLink
 ): ResumePresentation {
   const sections: ResumeSectionView[] = [
     Object.freeze({
@@ -306,7 +283,7 @@ export function buildResumePresentation(
       headline: textFact(profile.identity.headline),
       summary: textFact(profile.resumeSummary),
       details: contentBlocks(profile.detailedIntro),
-      actions: contactActions(profile.contactActions, documentLink),
+      actions: contactActions(profile.contactActions, documentLink, 'destination'),
     }),
     Object.freeze({
       kind: 'skills',
@@ -320,10 +297,8 @@ export function buildResumePresentation(
     }),
     Object.freeze({
       kind: 'projects',
-      heading: '대표 프로젝트 요약',
-      projects: frozenArray(
-        profile.projectSummaries.map(resumeProjectSummary),
-      ),
+      heading: '프로젝트',
+      projects: frozenArray(profile.projectSummaries.map(resumeProjectSummary)),
     }),
   ];
 
@@ -331,9 +306,21 @@ export function buildResumePresentation(
     sections.push(
       Object.freeze({
         kind: 'education',
-        heading: '교육',
+        heading: '학력',
         entries: frozenArray(profile.education.map(educationView)),
-      }),
+      })
+    );
+  }
+
+  // BR4.2: 자격증 directly after 학력, then 어학 자격; an absent collection
+  // renders no section.
+  if (profile.credentials !== undefined) {
+    sections.push(
+      Object.freeze({
+        kind: 'credentials',
+        heading: '자격증',
+        entries: frozenArray(profile.credentials.map(certificationView)),
+      })
     );
   }
 
@@ -341,11 +328,9 @@ export function buildResumePresentation(
     sections.push(
       Object.freeze({
         kind: 'certifications',
-        heading: '자격',
-        entries: frozenArray(
-          profile.certifications.map(certificationView),
-        ),
-      }),
+        heading: '어학 자격',
+        entries: frozenArray(profile.certifications.map(certificationView)),
+      })
     );
   }
 
@@ -356,21 +341,24 @@ export function buildResumePresentation(
 }
 
 /**
- * Maps the complete 3–6 project projection to a frozen semantic tree.
- * The selector-provided project and dimension order is preserved verbatim.
+ * Maps the role's selected projects to a frozen semantic tree.
+ * The role selector's project and dimension order is preserved verbatim.
  */
 export function buildPortfolioPresentation(
   profile: PortfolioProfile,
-  roleId: PortfolioRoleId = 'data-engineer-ai',
+  roleId: PortfolioRoleId = 'data-engineer-ai'
 ): PortfolioPresentation {
   const role = getPortfolioRole(roleId);
   const selected = selectPortfolioForRole(profile, roleId);
   return Object.freeze({
-    shell: profileShell('portfolio', Object.freeze({
-      route: 'portfolio',
-      pathname: role.pathname,
-      label: role.title,
-    })),
+    shell: profileShell(
+      'portfolio',
+      Object.freeze({
+        route: 'portfolio',
+        pathname: role.pathname,
+        label: role.title,
+      })
+    ),
     sections: frozenArray([
       Object.freeze({
         kind: 'intro',
@@ -389,35 +377,25 @@ export function buildPortfolioPresentation(
 
 function profileShell(
   route: ProfileRouteIdentity['route'],
-  identity: ProfileRouteIdentity = PROFILE_ROUTE_IDENTITIES[route],
+  identity: ProfileRouteIdentity = PROFILE_ROUTE_IDENTITIES[route]
 ): ProfileShellView {
   const navigation = getProfileLocalNavigationState(identity.pathname);
 
   if (!navigation.ok) {
-    throw new TypeError(
-      'The fixed profile-local navigation contract is invalid.',
-    );
+    throw new TypeError('The fixed profile-local navigation contract is invalid.');
   }
 
   return Object.freeze({
     identity,
-    navigation: frozenArray(
-      navigation.value.map(profileNavigationItem),
-    ),
+    navigation: frozenArray(navigation.value.map(profileNavigationItem)),
   });
 }
 
-function profileNavigationItem(
-  item: NavigationState,
-): ProfileLocalNavigationItemView {
-  const id = LOCAL_NAVIGATION_IDS[
-    item.href as keyof typeof LOCAL_NAVIGATION_IDS
-  ];
+function profileNavigationItem(item: NavigationState): ProfileLocalNavigationItemView {
+  const id = LOCAL_NAVIGATION_IDS[item.href as keyof typeof LOCAL_NAVIGATION_IDS];
 
   if (id === undefined) {
-    throw new TypeError(
-      'The profile-local navigation contains an unknown destination.',
-    );
+    throw new TypeError('The profile-local navigation contains an unknown destination.');
   }
 
   return Object.freeze({
@@ -431,6 +409,7 @@ function profileNavigationItem(
 function contactActions(
   contact: ContactActions,
   documentLink?: ResumeDocumentLink,
+  labelStyle: 'action' | 'destination' = 'action'
 ): readonly ProfileActionView[] {
   const actions: ProfileActionView[] = [
     Object.freeze({
@@ -438,7 +417,7 @@ function contactActions(
       kind: 'email',
       target: 'email',
       href: `mailto:${contact.email.value}`,
-      label: '이메일 보내기',
+      label: labelStyle === 'destination' ? contact.email.value : '이메일 보내기',
       destinationFactId: contact.email.factId,
     }),
     Object.freeze({
@@ -446,12 +425,10 @@ function contactActions(
       kind: 'github',
       target: 'external',
       href: contact.github.value,
-      label: 'GitHub 프로필 보기',
+      label: labelStyle === 'destination' ? contact.github.value : 'GitHub 프로필 보기',
       destinationFactId: contact.github.factId,
     }),
-    ...contact.additionalLinks.map((link) =>
-      profileAction(link, 'additional'),
-    ),
+    ...contact.additionalLinks.map((link) => profileAction(link, 'additional')),
   ];
 
   if (documentLink !== undefined) {
@@ -462,17 +439,14 @@ function contactActions(
         target: 'document',
         href: documentLink.href,
         label: documentLink.label,
-      }),
+      })
     );
   }
 
   return frozenArray(actions);
 }
 
-function profileAction(
-  link: EvidenceLink,
-  kind: 'additional' | 'evidence',
-): ProfileActionView {
+function profileAction(link: EvidenceLink, kind: 'additional' | 'evidence'): ProfileActionView {
   return Object.freeze({
     id: link.id,
     kind,
@@ -485,12 +459,8 @@ function profileAction(
   });
 }
 
-function evidenceActions(
-  links: readonly EvidenceLink[],
-): readonly ProfileActionView[] {
-  return frozenArray(
-    links.map((link) => profileAction(link, 'evidence')),
-  );
+function evidenceActions(links: readonly EvidenceLink[]): readonly ProfileActionView[] {
+  return frozenArray(links.map((link) => profileAction(link, 'evidence')));
 }
 
 function skillGroup(group: SkillGroup): SkillGroupView {
@@ -504,15 +474,13 @@ function skillGroup(group: SkillGroup): SkillGroupView {
           id: skill.id,
           order: skill.order,
           name: textFact(skill.name),
-        }),
-      ),
+        })
+      )
     ),
   });
 }
 
-function highlightGroups(
-  profile: ResumeProfile,
-): readonly ResumeHighlightGroupView[] {
+function highlightGroups(profile: ResumeProfile): readonly ResumeHighlightGroupView[] {
   const groups: ResumeHighlightGroupView[] = [];
 
   if (profile.experiences.length > 0) {
@@ -521,7 +489,7 @@ function highlightGroups(
         kind: 'career',
         heading: '경력',
         entries: frozenArray(profile.experiences.map(careerEntry)),
-      }),
+      })
     );
   }
 
@@ -530,10 +498,8 @@ function highlightGroups(
       Object.freeze({
         kind: 'achievement',
         heading: '대표 성과',
-        entries: frozenArray(
-          profile.achievements.map(achievementEntry),
-        ),
-      }),
+        entries: frozenArray(profile.achievements.map(achievementEntry)),
+      })
     );
   }
 
@@ -561,9 +527,7 @@ function achievementEntry(achievement: Achievement): ResumeEntryView {
     id: achievement.id,
     order: achievement.order,
     title: textFact(achievement.title),
-    ...(achievement.period === undefined
-      ? {}
-      : { period: periodView(achievement.period) }),
+    ...(achievement.period === undefined ? {} : { period: periodView(achievement.period) }),
     summary: textFact(achievement.summary),
     details: contentBlocks(achievement.details),
     evidence: evidenceActions(achievement.evidence),
@@ -571,17 +535,15 @@ function achievementEntry(achievement: Achievement): ResumeEntryView {
   });
 }
 
-function resumeProjectSummary(
-  project: ResumeProjectSummary,
-): ResumeProjectSummaryView {
+function resumeProjectSummary(project: ResumeProjectSummary): ResumeProjectSummaryView {
   return Object.freeze({
     id: project.id,
     order: project.order,
     title: textFact(project.title),
-    ...(project.period === undefined
-      ? {}
-      : { period: periodView(project.period) }),
+    ...(project.period === undefined ? {} : { period: periodView(project.period) }),
     outcomeSummary: textFact(project.outcomeSummary),
+    details: contentBlocks(project.details ?? []),
+    portfolioHref: `/portfolio#project-${project.id}`,
   });
 }
 
@@ -590,30 +552,20 @@ function educationView(education: Education): EducationView {
     id: education.id,
     order: education.order,
     title: textFact(education.title),
-    ...(education.subtitle === undefined
-      ? {}
-      : { subtitle: textFact(education.subtitle) }),
-    ...(education.period === undefined
-      ? {}
-      : { period: periodView(education.period) }),
+    ...(education.subtitle === undefined ? {} : { subtitle: textFact(education.subtitle) }),
+    ...(education.period === undefined ? {} : { period: periodView(education.period) }),
     details: contentBlocks(education.details),
     evidence: evidenceActions(education.evidence),
   });
 }
 
-function certificationView(
-  certification: Certification,
-): CertificationView {
+function certificationView(certification: Certification): CertificationView {
   return Object.freeze({
     id: certification.id,
     order: certification.order,
     title: textFact(certification.title),
-    ...(certification.issuer === undefined
-      ? {}
-      : { issuer: textFact(certification.issuer) }),
-    ...(certification.period === undefined
-      ? {}
-      : { period: periodView(certification.period) }),
+    ...(certification.issuer === undefined ? {} : { issuer: textFact(certification.issuer) }),
+    ...(certification.period === undefined ? {} : { period: periodView(certification.period) }),
     details: contentBlocks(certification.details),
     evidence: evidenceActions(certification.evidence),
   });
@@ -624,9 +576,7 @@ function caseStudy(project: PortfolioProject): CaseStudyView {
     id: project.id,
     order: project.order,
     title: textFact(project.title),
-    ...(project.period === undefined
-      ? {}
-      : { period: periodView(project.period) }),
+    ...(project.period === undefined ? {} : { period: periodView(project.period) }),
     outcomeSummary: textFact(project.outcomeSummary),
     dimensions: frozenArray(
       project.dimensions.map((dimension) =>
@@ -634,16 +584,14 @@ function caseStudy(project: PortfolioProject): CaseStudyView {
           key: dimension.key,
           heading: DIMENSION_HEADINGS[dimension.key],
           blocks: contentBlocks(dimension.blocks),
-        }),
-      ),
+        })
+      )
     ),
     evidence: evidenceActions(project.evidence),
   });
 }
 
-function contentBlocks(
-  blocks: readonly ContentBlock[],
-): readonly TextBlockView[] {
+function contentBlocks(blocks: readonly ContentBlock[]): readonly TextBlockView[] {
   return frozenArray(
     blocks.map((block) => {
       if (block.tag === 'paragraph') {
@@ -658,13 +606,11 @@ function contentBlocks(
         style: block.style,
         items: frozenArray(block.items.map(textFact)),
       });
-    }),
+    })
   );
 }
 
-function textFact<Value extends string>(
-  fact: PublicFact<Value>,
-): TextFactView {
+function textFact<Value extends string>(fact: PublicFact<Value>): TextFactView {
   return Object.freeze({
     factId: fact.factId,
     value: fact.value,
@@ -683,12 +629,16 @@ function periodView(fact: PublicFact<Period>): PeriodView {
   });
 }
 
+/**
+ * The one period formatter for every profile page (BR3.1): the stored ISO
+ * value is shown with dots (`2025-09-06` → `2025.09.06`, `2023-07` →
+ * `2023.07`, `2019` unchanged) and the open end as `현재`. The PDF readers in
+ * `resume-evidence.ts` and `pdf-inspector.mjs` invert exactly this text.
+ */
 function datePointText(point: Period['start'] | Period['end']): string {
-  return point.tag === 'present' ? '현재' : point.value;
+  return point.tag === 'present' ? '현재' : point.value.replaceAll('-', '.');
 }
 
-function frozenArray<Value>(
-  values: readonly Value[],
-): readonly Value[] {
+function frozenArray<Value>(values: readonly Value[]): readonly Value[] {
   return Object.freeze([...values]);
 }

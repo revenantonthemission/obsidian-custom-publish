@@ -1,0 +1,266 @@
+/* Listing pages (FR4.3, FR4.5, FR5.8; interaction-spec.md "Grouped List and
+ * Post Row", "Tag Chip"; mockups W5, W6, W7 and W11): inset grouped lists of
+ * one-link rows, their empty row, tag chips and capsule actions. Pages built
+ * from lists sit on the grouped background (body[data-surface="grouped"]),
+ * where groups are --c-surface; on a reading page they are --c-surface-2. */
+
+/* ── Page header: Large Title, then a count or chips ── */
+/* Listing pages widen with the viewport from tablet width up, stopping where
+ * the floating bar stops (1100 px), rather than keeping the phone measure on
+ * a desktop screen. */
+@media (min-width: 768px) {
+  .site-main:has(.listing-header) {
+    max-inline-size: clamp(calc(var(--max-width) + var(--space-6) * 2), 86vw, 1100px);
+  }
+}
+
+.listing-header {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-block-end: var(--space-6);
+}
+
+.listing-header h1 {
+  margin: 0;
+}
+
+.listing-count {
+  margin: 0;
+  color: var(--c-text-secondary);
+  font-size: var(--text-subheadline);
+}
+
+/* ── Back link: "‹ Writing" above the Large Title, a 44 px target ──
+ * U3 (BR1.2, BR4.1): here rather than in writing.css, because the pages moved
+ * under /writing load only this stylesheet. It is inlined into every page, so
+ * it must stay under the 4096-byte inline limit (legacy-redirects-build test). */
+.back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  align-self: flex-start;
+  min-block-size: var(--target);
+  min-inline-size: var(--target);
+  padding-inline-end: var(--space-2);
+  font-size: var(--text-subheadline);
+  text-decoration: none;
+}
+
+.back-link-chevron {
+  display: inline-flex;
+}
+
+/* ── Inset grouped list ── */
+.grouped-list {
+  margin: 0 0 var(--space-8);
+  padding: 0;
+  border-radius: var(--radius-lg);
+  background: var(--c-surface-2);
+  list-style: none;
+  overflow: hidden;
+}
+
+body[data-surface='grouped'] .grouped-list {
+  background: var(--c-surface);
+}
+
+/* Separators are inset by the row's leading padding. */
+.grouped-list > li {
+  position: relative;
+}
+
+.grouped-list > li + li::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--space-4) 0;
+  block-size: 1px;
+  background: var(--c-separator);
+}
+
+.grouped-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-block-size: 60px;
+  padding: var(--space-3) var(--space-3) var(--space-3) var(--space-4);
+  color: var(--c-text);
+  text-decoration: none;
+}
+
+.grouped-row:hover {
+  background: var(--c-fill);
+  color: var(--c-text);
+  text-decoration: none;
+}
+
+/* Pressed: the fill at double strength, two layers of the same token. */
+.grouped-row:active {
+  background: linear-gradient(var(--c-fill), var(--c-fill)) var(--c-fill);
+}
+
+.grouped-row:focus-visible {
+  outline-offset: -2px;
+}
+
+.grouped-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.grouped-row-title {
+  font-size: var(--text-headline);
+  font-weight: 600;
+  line-height: var(--leading-headline);
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* Two lines at most. A long unbreakable token wraps like the title's does:
+   the clamp hides only the lines past the second, never the end of a line
+   cut off sideways (C-14, AC4.1). */
+.grouped-row-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--c-text-secondary);
+  font-size: var(--text-subheadline);
+  line-height: var(--leading-subheadline);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.grouped-row-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+  color: var(--c-text-secondary);
+  font-size: var(--text-footnote);
+  line-height: 1.45;
+}
+
+.grouped-row-chevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--c-text-tertiary);
+}
+
+/* The empty state is one row of secondary text, never an empty group (FR4.5). */
+.grouped-empty {
+  display: flex;
+  align-items: center;
+  min-block-size: 60px;
+  padding: var(--space-3) var(--space-4);
+  color: var(--c-text-secondary);
+  font-size: var(--text-subheadline);
+}
+
+/* ── Tag chips: 44 px capsules; long names wrap inside the chip ── */
+.tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tag-chips > li {
+  max-inline-size: 100%;
+}
+
+.tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-inline-size: 100%;
+  min-block-size: var(--target);
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-capsule);
+  background: var(--c-surface-2);
+  color: var(--c-text);
+  font-size: var(--text-subheadline);
+  text-decoration: none;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+/* On the grouped background a chip sits on --c-surface, unless it is the
+   current one: this rule outranks the current-chip rule below, which left
+   a current chip's --c-on-tint name on white (1.00:1; NFR1, R-12). */
+body[data-surface='grouped'] .tag-chip:not([aria-current='page']) {
+  background: var(--c-surface);
+}
+
+.tag-chip:hover {
+  background: var(--c-fill);
+  color: var(--c-text);
+  text-decoration: none;
+}
+
+.tag-chip-mark,
+.tag-chip-count {
+  color: var(--c-text-secondary);
+}
+
+/* The current tag (interaction-spec.md "Tag Chip"): a tint capsule. Its mark
+   and count take its --c-on-tint text (5.47:1); --c-text-secondary on the
+   tint is 1.09:1 light and 2.13:1 dark (NFR1; R-12). */
+.tag-chip[aria-current='page'] {
+  background: var(--c-tint-fill);
+  color: var(--c-on-tint);
+}
+
+.tag-chip[aria-current='page'] :is(.tag-chip-mark, .tag-chip-count) {
+  color: inherit;
+}
+
+@media (prefers-contrast: more) {
+  .tag-chip {
+    box-shadow: inset 0 0 0 1px var(--c-control-border);
+  }
+}
+
+/* ── Capsule actions: 44 px; the filled one is the primary action ── */
+.capsule {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-block-size: var(--target);
+  padding-inline: var(--space-5);
+  border: 0;
+  border-radius: var(--radius-capsule);
+  background: var(--c-fill);
+  color: var(--c-text);
+  font: inherit;
+  font-size: var(--text-subheadline);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+.capsule:hover {
+  color: var(--c-text);
+  text-decoration: none;
+}
+
+.capsule:active {
+  transform: scale(0.97);
+}
+
+.capsule-filled,
+.capsule-filled:hover {
+  background: var(--c-tint-fill);
+  color: var(--c-on-tint);
+}
+
+.capsule-filled:focus-visible {
+  outline-color: var(--c-text);
+}

@@ -32,22 +32,12 @@ const PROJECT_DIMENSIONS = [
   'lessons',
 ] as const;
 
-const DIMENSION_HEADINGS = [
-  '문제',
-  '역할',
-  '핵심 결정',
-  '구조',
-  '결과',
-  '배운 점',
-] as const;
+const DIMENSION_HEADINGS = ['문제', '역할', '핵심 결정', '구조', '결과', '배운 점'] as const;
 
 test.prop([validProfileProjectionsArbitrary])(
   'PBT-U1-PRESENTATION: résumé renderer-neutral tree preserves semantic hierarchy, fact attribution and closed disclosures',
   ({ resume }) => {
-    const presentation = buildResumePresentation(
-      resume,
-      getResumeDocumentLink(),
-    );
+    const presentation = buildResumePresentation(resume, getResumeDocumentLink());
 
     expect(presentation.shell.identity).toEqual({
       route: 'resume',
@@ -60,6 +50,7 @@ test.prop([validProfileProjectionsArbitrary])(
       'highlights',
       'projects',
       ...(resume.education === undefined ? [] : ['education']),
+      ...(resume.credentials === undefined ? [] : ['credentials']),
       ...(resume.certifications === undefined ? [] : ['certifications']),
     ]);
 
@@ -69,7 +60,10 @@ test.prop([validProfileProjectionsArbitrary])(
     expect(intro.headline).toEqual(textFact(resume.identity.headline));
     expect(intro.summary).toEqual(textFact(resume.resumeSummary));
     assertTextBlocks(intro.details, resume.detailedIntro);
-    assertContactActions(intro.actions, resume.contactActions, true);
+    assertContactActions(intro.actions, resume.contactActions, true, [
+      resume.contactActions.email.value,
+      resume.contactActions.github.value,
+    ]);
 
     const skills = resumeSection(presentation, 'skills');
     expect(itemVector(skills.groups)).toEqual(itemVector(resume.skillGroups));
@@ -93,9 +87,7 @@ test.prop([validProfileProjectionsArbitrary])(
       expect(careers).toBeUndefined();
     } else {
       expect(careers?.heading).toBe('경력');
-      expect(itemVector(careers?.entries ?? [])).toEqual(
-        itemVector(resume.experiences),
-      );
+      expect(itemVector(careers?.entries ?? [])).toEqual(itemVector(resume.experiences));
       for (const [index, entry] of (careers?.entries ?? []).entries()) {
         const source = resume.experiences[index];
         expect(entry.kind).toBe('career');
@@ -110,16 +102,12 @@ test.prop([validProfileProjectionsArbitrary])(
       }
     }
 
-    const achievements = highlights.groups.find(
-      ({ kind }) => kind === 'achievement',
-    );
+    const achievements = highlights.groups.find(({ kind }) => kind === 'achievement');
     if (resume.achievements.length === 0) {
       expect(achievements).toBeUndefined();
     } else {
       expect(achievements?.heading).toBe('대표 성과');
-      expect(itemVector(achievements?.entries ?? [])).toEqual(
-        itemVector(resume.achievements),
-      );
+      expect(itemVector(achievements?.entries ?? [])).toEqual(itemVector(resume.achievements));
       for (const [index, entry] of (achievements?.entries ?? []).entries()) {
         const source = resume.achievements[index];
         expect(entry.kind).toBe('achievement');
@@ -134,20 +122,19 @@ test.prop([validProfileProjectionsArbitrary])(
     }
 
     const projects = resumeSection(presentation, 'projects');
-    expect(itemVector(projects.projects)).toEqual(
-      itemVector(resume.projectSummaries),
-    );
+    expect(itemVector(projects.projects)).toEqual(itemVector(resume.projectSummaries));
     for (const [index, project] of projects.projects.entries()) {
       const source = resume.projectSummaries[index];
       expect(project.title).toEqual(textFact(source.title));
       assertPeriod(project.period, source.period);
       expect(project.outcomeSummary).toEqual(textFact(source.outcomeSummary));
-      expect(Object.hasOwn(project, 'portfolioHref')).toBe(false);
+      assertTextBlocks(project.details, source.details ?? []);
+      expect(project.portfolioHref).toBe(`/portfolio#project-${source.id}`);
     }
 
     assertOptionalResumeSections(presentation, resume);
     assertRendererNeutralTree(presentation);
-  },
+  }
 );
 
 test.prop([validProfileProjectionsArbitrary])(
@@ -160,20 +147,18 @@ test.prop([validProfileProjectionsArbitrary])(
       pathname: '/portfolio',
       label: 'Portfolio',
     });
-    expect(presentation.sections.map(({ kind }) => kind)).toEqual([
-      'intro',
-      'projects',
-    ]);
+    expect(presentation.sections.map(({ kind }) => kind)).toEqual(['intro', 'projects']);
 
     const intro = portfolioSection(presentation, 'intro');
     expect(intro.heading).toBe('프로필');
     expect(intro.summary).toEqual(textFact(portfolio.portfolioSummary));
-    assertContactActions(intro.actions, portfolio.contactActions, false);
+    assertContactActions(intro.actions, portfolio.contactActions, false, [
+      '이메일 보내기',
+      'GitHub 프로필 보기',
+    ]);
 
     const projects = portfolioSection(presentation, 'projects');
-    expect(itemVector(projects.projects)).toEqual(
-      itemVector(portfolio.projects),
-    );
+    expect(itemVector(projects.projects)).toEqual(itemVector(portfolio.projects));
     expect(projects.projects).toHaveLength(portfolio.projects.length);
     expect(projects.projects.length).toBeGreaterThanOrEqual(3);
     expect(projects.projects.length).toBeLessThanOrEqual(6);
@@ -183,12 +168,8 @@ test.prop([validProfileProjectionsArbitrary])(
       expect(project.title).toEqual(textFact(source.title));
       assertPeriod(project.period, source.period);
       expect(project.outcomeSummary).toEqual(textFact(source.outcomeSummary));
-      expect(project.dimensions.map(({ key }) => key)).toEqual(
-        PROJECT_DIMENSIONS,
-      );
-      expect(project.dimensions.map(({ heading }) => heading)).toEqual(
-        DIMENSION_HEADINGS,
-      );
+      expect(project.dimensions.map(({ key }) => key)).toEqual(PROJECT_DIMENSIONS);
+      expect(project.dimensions.map(({ heading }) => heading)).toEqual(DIMENSION_HEADINGS);
       expect(project.dimensions).toHaveLength(6);
       for (const [dimensionIndex, dimension] of project.dimensions.entries()) {
         const sourceDimension = source.dimensions[dimensionIndex];
@@ -199,21 +180,17 @@ test.prop([validProfileProjectionsArbitrary])(
     }
 
     assertRendererNeutralTree(presentation);
-  },
+  }
 );
 
 test.prop([validProfileProjectionsArbitrary])(
   'PBT-U1-PRESENTATION: removing optional source nodes removes only their renderer-neutral nodes and actions',
   ({ input, resume, portfolio }) => {
-    const strippedValidation = validateProfile(
-      stripOptionalPresentationData(input),
-    );
+    const strippedValidation = validateProfile(stripOptionalPresentationData(input));
     expect(strippedValidation.ok).toBe(true);
     if (!strippedValidation.ok) {
       throw new Error(
-        strippedValidation.issues
-          .map(({ code, path }) => `${code}@${path}`)
-          .join(', '),
+        strippedValidation.issues.map(({ code, path }) => `${code}@${path}`).join(', ')
       );
     }
 
@@ -223,40 +200,30 @@ test.prop([validProfileProjectionsArbitrary])(
     const basePortfolio = buildPortfolioPresentation(portfolio);
 
     expect(buildResumePresentation(stripped.resume, documentLink)).toEqual(
-      removeOptionalResumeNodes(baseResume),
+      removeOptionalResumeNodes(baseResume)
     );
     expect(buildPortfolioPresentation(stripped.portfolio)).toEqual(
-      removeOptionalPortfolioNodes(basePortfolio),
+      removeOptionalPortfolioNodes(basePortfolio)
     );
-  },
+  }
 );
 
 function resumeSection<Kind extends ResumePresentation['sections'][number]['kind']>(
   presentation: ResumePresentation,
-  kind: Kind,
+  kind: Kind
 ): Extract<ResumePresentation['sections'][number], { kind: Kind }> {
-  const section = presentation.sections.find(
-    (candidate) => candidate.kind === kind,
-  );
+  const section = presentation.sections.find((candidate) => candidate.kind === kind);
   expect(section, `missing résumé ${kind} section`).toBeDefined();
-  return section as Extract<
-    ResumePresentation['sections'][number],
-    { kind: Kind }
-  >;
+  return section as Extract<ResumePresentation['sections'][number], { kind: Kind }>;
 }
 
 function portfolioSection<Kind extends PortfolioPresentation['sections'][number]['kind']>(
   presentation: PortfolioPresentation,
-  kind: Kind,
+  kind: Kind
 ): Extract<PortfolioPresentation['sections'][number], { kind: Kind }> {
-  const section = presentation.sections.find(
-    (candidate) => candidate.kind === kind,
-  );
+  const section = presentation.sections.find((candidate) => candidate.kind === kind);
   expect(section, `missing portfolio ${kind} section`).toBeDefined();
-  return section as Extract<
-    PortfolioPresentation['sections'][number],
-    { kind: Kind }
-  >;
+  return section as Extract<PortfolioPresentation['sections'][number], { kind: Kind }>;
 }
 
 function textFact(fact: PublicFact<string>) {
@@ -265,7 +232,7 @@ function textFact(fact: PublicFact<string>) {
 
 function assertPeriod(
   actual: { factId: string; value: Period; text: string } | undefined,
-  source: PublicFact<Period> | undefined,
+  source: PublicFact<Period> | undefined
 ): void {
   if (source === undefined) {
     expect(actual).toBeUndefined();
@@ -279,14 +246,12 @@ function assertPeriod(
   });
 }
 
+/** BR3.1: the stored ISO value is displayed with dots; `현재` is the open end. */
 function datePointText(point: Period['start'] | Period['end']): string {
-  return point.tag === 'present' ? '현재' : point.value;
+  return point.tag === 'present' ? '현재' : point.value.replaceAll('-', '.');
 }
 
-function assertTextBlocks(
-  actual: readonly TextBlockView[],
-  source: readonly ContentBlock[],
-): void {
+function assertTextBlocks(actual: readonly TextBlockView[], source: readonly ContentBlock[]): void {
   expect(actual).toHaveLength(source.length);
   for (const [index, block] of actual.entries()) {
     const sourceBlock = source[index];
@@ -312,6 +277,7 @@ function assertContactActions(
     readonly additionalLinks: readonly EvidenceLink[];
   },
   includeDocument: boolean,
+  labels: readonly [string, string]
 ): void {
   const documentLink = getResumeDocumentLink();
   const documentAction = actual.find(({ kind }) => kind === 'document');
@@ -322,7 +288,7 @@ function assertContactActions(
       kind: 'email',
       target: 'email',
       href: `mailto:${contact.email.value}`,
-      label: '이메일 보내기',
+      label: labels[0],
       destinationFactId: contact.email.factId,
     },
     {
@@ -330,18 +296,16 @@ function assertContactActions(
       kind: 'github',
       target: 'external',
       href: contact.github.value,
-      label: 'GitHub 프로필 보기',
+      label: labels[1],
       destinationFactId: contact.github.factId,
     },
   ]);
   assertEvidenceActions(
     actual.filter(({ kind }) => kind === 'additional'),
     contact.additionalLinks,
-    'additional',
+    'additional'
   );
-  expect(actual).toHaveLength(
-    2 + contact.additionalLinks.length + (includeDocument ? 1 : 0),
-  );
+  expect(actual).toHaveLength(2 + contact.additionalLinks.length + (includeDocument ? 1 : 0));
   if (!includeDocument) {
     expect(documentAction).toBeUndefined();
     return;
@@ -358,7 +322,7 @@ function assertContactActions(
 function assertEvidenceActions(
   actual: readonly ProfileActionView[],
   source: readonly EvidenceLink[],
-  kind: 'additional' | 'evidence' = 'evidence',
+  kind: 'additional' | 'evidence' = 'evidence'
 ): void {
   expect(actual).toHaveLength(source.length);
   for (const [index, action] of actual.entries()) {
@@ -388,20 +352,11 @@ function assertOptionalResumeSections(
       readonly details: readonly ContentBlock[];
       readonly evidence: readonly EvidenceLink[];
     }[];
-    readonly certifications?: readonly {
-      readonly id: string;
-      readonly order: number;
-      readonly title: PublicFact<string>;
-      readonly issuer?: PublicFact<string>;
-      readonly period?: PublicFact<Period>;
-      readonly details: readonly ContentBlock[];
-      readonly evidence: readonly EvidenceLink[];
-    }[];
-  },
+    readonly credentials?: readonly CertificationSource[];
+    readonly certifications?: readonly CertificationSource[];
+  }
 ): void {
-  const education = presentation.sections.find(
-    ({ kind }) => kind === 'education',
-  );
+  const education = presentation.sections.find(({ kind }) => kind === 'education');
   if (resume.education === undefined) {
     expect(education).toBeUndefined();
   } else {
@@ -412,7 +367,7 @@ function assertOptionalResumeSections(
         const source = resume.education[index];
         expect(entry.title).toEqual(textFact(source.title));
         expect(entry.subtitle).toEqual(
-          source.subtitle === undefined ? undefined : textFact(source.subtitle),
+          source.subtitle === undefined ? undefined : textFact(source.subtitle)
         );
         assertPeriod(entry.period, source.period);
         assertTextBlocks(entry.details, source.details);
@@ -421,28 +376,42 @@ function assertOptionalResumeSections(
     }
   }
 
-  const certifications = presentation.sections.find(
-    ({ kind }) => kind === 'certifications',
-  );
-  if (resume.certifications === undefined) {
-    expect(certifications).toBeUndefined();
-  } else {
-    expect(certifications?.kind).toBe('certifications');
-    if (certifications?.kind === 'certifications') {
-      expect(itemVector(certifications.entries)).toEqual(
-        itemVector(resume.certifications),
-      );
-      for (const [index, entry] of certifications.entries.entries()) {
-        const source = resume.certifications[index];
-        expect(entry.title).toEqual(textFact(source.title));
-        expect(entry.issuer).toEqual(
-          source.issuer === undefined ? undefined : textFact(source.issuer),
-        );
-        assertPeriod(entry.period, source.period);
-        assertTextBlocks(entry.details, source.details);
-        assertEvidenceActions(entry.evidence, source.evidence);
-      }
-    }
+  assertCertificationSection(presentation, 'credentials', '자격증', resume.credentials);
+  assertCertificationSection(presentation, 'certifications', '어학 자격', resume.certifications);
+}
+
+interface CertificationSource {
+  readonly id: string;
+  readonly order: number;
+  readonly title: PublicFact<string>;
+  readonly issuer?: PublicFact<string>;
+  readonly period?: PublicFact<Period>;
+  readonly details: readonly ContentBlock[];
+  readonly evidence: readonly EvidenceLink[];
+}
+
+/** BR4.2/BR4.3: both certification sections share one entry layout. */
+function assertCertificationSection(
+  presentation: ResumePresentation,
+  kind: 'credentials' | 'certifications',
+  heading: string,
+  sources: readonly CertificationSource[] | undefined
+): void {
+  const section = presentation.sections.find((candidate) => candidate.kind === kind);
+  if (sources === undefined) {
+    expect(section).toBeUndefined();
+    return;
+  }
+  if (section?.kind !== kind) throw new Error(`expected the ${kind} section`);
+  expect(section.heading).toBe(heading);
+  expect(itemVector(section.entries)).toEqual(itemVector(sources));
+  for (const [index, entry] of section.entries.entries()) {
+    const source = sources[index]!;
+    expect(entry.title).toEqual(textFact(source.title));
+    expect(entry.issuer).toEqual(source.issuer === undefined ? undefined : textFact(source.issuer));
+    assertPeriod(entry.period, source.period);
+    assertTextBlocks(entry.details, source.details);
+    assertEvidenceActions(entry.evidence, source.evidence);
   }
 }
 
@@ -470,9 +439,7 @@ function assertRendererNeutralTree(value: unknown): void {
 
   const record = value as Record<string, unknown>;
   for (const [key, child] of Object.entries(record)) {
-    expect(forbiddenKeys.has(key), `renderer-neutral tree exposed ${key}`).toBe(
-      false,
-    );
+    expect(forbiddenKeys.has(key), `renderer-neutral tree exposed ${key}`).toBe(false);
     assertRendererNeutralTree(child);
   }
   if (Object.hasOwn(record, 'initiallyOpen')) {
@@ -481,9 +448,7 @@ function assertRendererNeutralTree(value: unknown): void {
   if (Object.hasOwn(record, 'href') && Object.hasOwn(record, 'target')) {
     expect(typeof record.href).toBe('string');
     expect(record.href).not.toBe('');
-    expect(['email', 'external', 'internal', 'document']).toContain(
-      record.target,
-    );
+    expect(['email', 'external', 'internal', 'document']).toContain(record.target);
   }
 }
 
@@ -498,6 +463,7 @@ function stripOptionalPresentationData(input: ProfileData): ProfileData {
       relatedProfileEntity?: unknown;
     }>;
     education: unknown[];
+    credentials: unknown[];
     certifications: unknown[];
   };
 
@@ -515,17 +481,20 @@ function stripOptionalPresentationData(input: ProfileData): ProfileData {
     delete item.relatedProfileEntity;
   });
   profile.education = [];
+  profile.credentials = [];
   profile.certifications = [];
 
   return profile as unknown as ProfileData;
 }
 
-function removeOptionalResumeNodes(
-  presentation: ResumePresentation,
-): ResumePresentation {
+function removeOptionalResumeNodes(presentation: ResumePresentation): ResumePresentation {
   const sections: ResumePresentation['sections'][number][] = [];
   for (const section of presentation.sections) {
-    if (section.kind === 'education' || section.kind === 'certifications') {
+    if (
+      section.kind === 'education' ||
+      section.kind === 'credentials' ||
+      section.kind === 'certifications'
+    ) {
       continue;
     }
     if (section.kind === 'intro') {
@@ -570,9 +539,7 @@ function removeOptionalResumeNodes(
   } as ResumePresentation;
 }
 
-function removeOptionalPortfolioNodes(
-  presentation: PortfolioPresentation,
-): PortfolioPresentation {
+function removeOptionalPortfolioNodes(presentation: PortfolioPresentation): PortfolioPresentation {
   return {
     ...presentation,
     sections: presentation.sections.map((section) => {
@@ -594,7 +561,7 @@ function removeOptionalPortfolioNodes(
 }
 
 function itemVector(
-  values: readonly { readonly id: string; readonly order: number }[],
+  values: readonly { readonly id: string; readonly order: number }[]
 ): Array<Readonly<{ id: string; order: number }>> {
   return values.map(({ id, order }) => ({ id, order }));
 }

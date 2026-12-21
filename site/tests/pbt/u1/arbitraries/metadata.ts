@@ -14,10 +14,7 @@ import type {
   PortfolioProfile,
   ResumeProfile,
 } from '../../../../src/lib/profile/types.js';
-import {
-  unicodeTextArbitrary,
-  validProfileProjectionsArbitrary,
-} from './profile.js';
+import { unicodeTextArbitrary, validProfileProjectionsArbitrary } from './profile.js';
 
 export interface MetadataProjectionCase {
   readonly site: SiteIdentity;
@@ -31,6 +28,7 @@ export interface MetadataProjectionCase {
 export interface NavigationPathCase {
   readonly pathname: string;
   readonly primaryCurrentHref: string | null;
+  readonly primaryAriaCurrent: 'page' | 'true' | null;
   readonly localCurrentHref: string | null;
 }
 
@@ -38,7 +36,7 @@ const schemaTypeArbitrary = fc.constantFrom<JsonLdSchemaType>(
   'ProfilePage',
   'Person',
   'CollectionPage',
-  'ItemList',
+  'ItemList'
 );
 
 const adversarialScriptTextArbitrary = fc
@@ -49,8 +47,8 @@ const adversarialScriptTextArbitrary = fc
       '<태그>&인용',
       '"quoted" / slash-like',
       'line\u2028separator\u2029paragraph',
-      'Cafe\u0301와 한글',
-    ),
+      'Cafe\u0301와 한글'
+    )
   )
   .map(([prefix, boundary]) => `${prefix} ${boundary}`);
 
@@ -58,17 +56,10 @@ const jsonLeafArbitrary: fc.Arbitrary<JsonValue> = fc.oneof(
   fc.constant(null),
   fc.boolean(),
   fc.integer({ min: -10_000, max: 10_000 }),
-  adversarialScriptTextArbitrary,
+  adversarialScriptTextArbitrary
 );
 
-const jsonKeyArbitrary = fc.constantFrom(
-  'label',
-  '설명',
-  'quoted',
-  'items',
-  'nested',
-  'value',
-);
+const jsonKeyArbitrary = fc.constantFrom('label', '설명', 'quoted', 'items', 'nested', 'value');
 
 const shallowJsonObjectArbitrary: fc.Arbitrary<JsonObject> = fc
   .dictionary(jsonKeyArbitrary, jsonLeafArbitrary, { maxKeys: 5 })
@@ -76,21 +67,19 @@ const shallowJsonObjectArbitrary: fc.Arbitrary<JsonObject> = fc
 
 const nestedJsonValueArbitrary: fc.Arbitrary<JsonValue> = fc.oneof(
   jsonLeafArbitrary,
-  fc
-    .array(jsonLeafArbitrary, { maxLength: 5 })
-    .map((value) => Object.freeze(value)),
-  shallowJsonObjectArbitrary,
+  fc.array(jsonLeafArbitrary, { maxLength: 5 }).map((value) => Object.freeze(value)),
+  shallowJsonObjectArbitrary
 );
 
-export const typedJsonLdDocumentArbitrary: fc.Arbitrary<JsonLdDocument> =
-  fc
-    .tuple(
-      schemaTypeArbitrary,
-      adversarialScriptTextArbitrary,
-      fc.array(nestedJsonValueArbitrary, { maxLength: 4 }),
-      shallowJsonObjectArbitrary,
-    )
-    .map(([schemaType, boundary, data, nested]) =>
+export const typedJsonLdDocumentArbitrary: fc.Arbitrary<JsonLdDocument> = fc
+  .tuple(
+    schemaTypeArbitrary,
+    adversarialScriptTextArbitrary,
+    fc.array(nestedJsonValueArbitrary, { maxLength: 4 }),
+    shallowJsonObjectArbitrary
+  )
+  .map(
+    ([schemaType, boundary, data, nested]) =>
       Object.freeze({
         schemaType,
         payload: Object.freeze({
@@ -100,33 +89,29 @@ export const typedJsonLdDocumentArbitrary: fc.Arbitrary<JsonLdDocument> =
           data: Object.freeze(data),
           nested,
         }),
-      }) as unknown as JsonLdDocument,
-    );
+      }) as unknown as JsonLdDocument
+  );
 
-export const jsonLdDocumentCollectionArbitrary: fc.Arbitrary<
-  readonly JsonLdDocument[]
-> = fc
+export const jsonLdDocumentCollectionArbitrary: fc.Arbitrary<readonly JsonLdDocument[]> = fc
   .array(typedJsonLdDocumentArbitrary, { maxLength: 5 })
   .map((documents) => Object.freeze(documents));
 
 export const siteIdentityArbitrary: fc.Arbitrary<SiteIdentity> = fc
   .tuple(
     fc.constantFrom('profile', 'static', 'unicode', 'resume', 'portfolio'),
-    fc.integer({ min: 1, max: 9_999 }),
+    fc.integer({ min: 1, max: 9_999 })
   )
   .map(([prefix, suffix]) =>
     Object.freeze({
       origin: `https://${prefix}-${suffix}.example.test`,
-    }),
+    })
   );
 
-export const metadataProjectionCaseArbitrary: fc.Arbitrary<
-  MetadataProjectionCase
-> = fc
+export const metadataProjectionCaseArbitrary: fc.Arbitrary<MetadataProjectionCase> = fc
   .tuple(
     validProfileProjectionsArbitrary,
     siteIdentityArbitrary,
-    fc.constantFrom<ProfileRoute>('resume', 'portfolio'),
+    fc.constantFrom<ProfileRoute>('resume', 'portfolio')
   )
   .map(([projections, site, route]) => {
     const source: MetadataProjectionSource =
@@ -152,67 +137,54 @@ export const metadataProjectionCaseArbitrary: fc.Arbitrary<
   });
 
 const safeSegmentArbitrary = fc
-  .array(
-    fc.constantFrom('가', '나', 'é', 'x', 'y', '9', '-'),
-    { minLength: 1, maxLength: 12 },
-  )
+  .array(fc.constantFrom('가', '나', 'é', 'x', 'y', '9', '-'), { minLength: 1, maxLength: 12 })
   .map((characters) => characters.join(''));
 
-const knownRouteArbitrary = fc.constantFrom(
-  '/tags',
-  '/graph',
-  '/resume',
-  '/portfolio',
+const localRouteArbitrary = fc.constantFrom('/', '/resume', '/portfolio');
+
+const writingPathArbitrary = fc.oneof(
+  fc.constant('/writing'),
+  fc
+    .tuple(fc.constant('/writing'), safeSegmentArbitrary)
+    .map(([root, segment]) => `${root}/${segment}`)
 );
 
-export const navigationPathCaseArbitrary: fc.Arbitrary<NavigationPathCase> =
-  fc.oneof(
-    knownRouteArbitrary.map((pathname) =>
-      navigationCase(
-        pathname,
-        pathname,
-        pathname === '/resume' || pathname === '/portfolio'
-          ? pathname
-          : null,
-      ),
-    ),
-    fc
-      .tuple(
-        fc.constantFrom('/resume', '/portfolio'),
-        safeSegmentArbitrary,
-      )
-      .map(([root, segment]) =>
-        navigationCase(`${root}/${segment}`, root, root),
-      ),
-    knownRouteArbitrary.map((root) =>
-      navigationCase(
-        `${root}/?view=한글#section`,
-        root,
-        root === '/resume' || root === '/portfolio' ? root : null,
-      ),
-    ),
-    fc
-      .tuple(
-        fc.constantFrom('/resume', '/portfolio', '/tags', '/graph'),
-        fc.constantFrom('x', '-old', '2'),
-      )
-      .map(([root, suffix]) =>
-        navigationCase(`${root}${suffix}`, null, null),
-      ),
-    safeSegmentArbitrary.map((segment) =>
-      navigationCase(`/unknown-${segment}`, null, null),
-    ),
-    fc.constant(navigationCase('/', null, '/')),
-  );
+export const navigationPathCaseArbitrary: fc.Arbitrary<NavigationPathCase> = fc.oneof(
+  writingPathArbitrary.map((pathname) =>
+    navigationCase(pathname, '/writing', pathname === '/writing' ? 'page' : 'true', null)
+  ),
+  fc
+    .constant('/writing?view=한글#section')
+    .map((pathname) => navigationCase(pathname, '/writing', 'page', null)),
+  localRouteArbitrary.map((pathname) => navigationCase(pathname, null, null, pathname)),
+  fc
+    .tuple(fc.constantFrom('/resume', '/portfolio'), safeSegmentArbitrary)
+    .map(([root, segment]) => navigationCase(`${root}/${segment}`, null, null, root)),
+  fc
+    .tuple(fc.constantFrom('/resume', '/portfolio'), fc.constant('?view=한글#section'))
+    .map(([root, query]) => navigationCase(`${root}${query}`, null, null, root)),
+  fc
+    .tuple(
+      fc.constantFrom('/resume', '/portfolio', '/tags', '/graph'),
+      fc.constantFrom('x', '-old', '2')
+    )
+    .map(([root, suffix]) => navigationCase(`${root}${suffix}`, null, null, null)),
+  fc
+    .tuple(fc.constantFrom('/writing', '/tags', '/graph'), fc.constantFrom('x', '-old', '2'))
+    .map(([root, suffix]) => navigationCase(`${root}${suffix}`, null, null, null)),
+  safeSegmentArbitrary.map((segment) => navigationCase(`/unknown-${segment}`, null, null, null))
+);
 
 function navigationCase(
   pathname: string,
   primaryCurrentHref: string | null,
-  localCurrentHref: string | null,
+  primaryAriaCurrent: 'page' | 'true' | null,
+  localCurrentHref: string | null
 ): NavigationPathCase {
   return Object.freeze({
     pathname,
     primaryCurrentHref,
+    primaryAriaCurrent,
     localCurrentHref,
   });
 }

@@ -16,8 +16,11 @@ site/public/graph.json
 site/public/previews.json
 site/public/nav-tree.json
 site/public/assets/
-fixtures/vault/attachment/*.png
-!fixtures/vault/attachment/test-image.png
+fixtures/vault/Notes/attachment/*.png
+!fixtures/vault/Notes/attachment/test-image.png
+!fixtures/vault/Notes/attachment/markdown-only.png
+fixtures/vault/Pages/attachment/*.png
+!fixtures/vault/Pages/attachment/portrait.png
 
 # Written by Puppeteer's postinstall during `npm ci`, not authored here.
 .puppeteer-config.json
@@ -25,5 +28,52 @@ fixtures/vault/attachment/*.png
 # Session worktrees are nested checkouts of this repo — never commit them.
 .claude/worktrees/
 
+# AI-DLC Bolt worktrees are nested checkouts too (FR1.4).
+.aidlc/worktrees/
+
 # Playwright MCP session artifacts (snapshots, screenshots).
 .playwright-mcp/
+
+# AI harnesses, their workspace records and local configuration are
+# machine-local tooling state, not project source.
+/.aidlc/
+/.claude/
+/.opencode/
+/.codex/
+/.cursor/
+/.kiro/
+/aidlc/
+/.mcp.json
+/opencode.json
+/CLAUDE.md
+/AGENTS.md
+
+# BEGIN AI-DLC:gitignore
+# AI-DLC: local working files
+aidlc/active-space
+aidlc/spaces/*/intents/active-intent
+aidlc/.aidlc-clone-id
+aidlc.settings.local.json
+aidlc/.aidlc-unit-scope.json
+aidlc/.aidlc-unit-parked
+aidlc/.aidlc-claim-generations.json
+aidlc/.aidlc-unit-participant
+aidlc/.aidlc-claim-registry.json
+aidlc/.aidlc-unit-releases/
+aidlc/.aidlc-unit-merges/
+aidlc/.aidlc-active-space-*.tmp
+aidlc/active-memory/
+aidlc/.aidlc-sessions/
+aidlc/.aidlc-request-text/
+aidlc/spaces/*/intents/.aidlc-*
+**/aidlc/spaces/*/intents/**/.aidlc-engine/
+**/aidlc/spaces/*/intents/**/.aidlc-sensors/
+aidlc/spaces/*/knowledge/documentkb/.journal/
+aidlc/spaces/*/knowledge/.sources.local.json
+aidlc/spaces/*/intents/*/runtime-graph.json
+aidlc/spaces/*/intents/*/.aidlc-*
+aidlc/diagnostics/
+.aidlc/worktree-meta.json
+.aidlc/base-source-listing.tsv
+.claude/settings.local.json
+# END AI-DLC:gitignore
