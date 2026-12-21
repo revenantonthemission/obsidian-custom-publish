@@ -75,7 +75,20 @@ prometheus.remote_write "default" {
 
 **체크 기록**: `site/scripts/post-deploy-check.mjs`가 실행될 때마다 H1–H3 결과를 `~/Library/Logs/obsidian-blog/checks.jsonl`에 한 줄씩 덧붙입니다(`timestamp`, `target`, `status`, `note` + `check`, `origin`, `httpStatus`, `attempts`). 경로는 `--checks-log <path>` 또는 `OBSIDIAN_BLOG_CHECKS_LOG`로 바꾸고, `--no-checks-log`로 끕니다. 기록 실패는 검사 결과와 자동 복구에 영향을 주지 않습니다.
 
-`just slo-report`가 이 파일로 S6(가용성 하한과 남은 오류 예산), S3(H1·H2), S4(H3)를 계산합니다(`--days`, `--now`, `--json`, `--log`). 자동 프로브가 없으므로(Q1 B) S6의 장애 시간은 "실패한 확인 횟수 × 확인 간격 중앙값"의 상한입니다. 기록이 30일을 다 채우기 전에는 보고서에 부분 창 경고가 붙습니다. Prometheus로 보내는 내보내기는 아직 없습니다(F-4와 함께 진행).
+`just slo-report`가 이 파일로 S6(가용성 하한과 남은 오류 예산), S3(H1·H2), S4(H3)를 계산합니다(`--days`, `--now`, `--json`, `--log`). 자동 프로브가 없으므로(Q1 B) S6의 장애 시간은 "실패한 확인 횟수 × 확인 간격 중앙값"의 상한입니다. 기록이 30일을 다 채우기 전에는 보고서에 부분 창 경고가 붙습니다.
+
+**체크 기록 전송**: `ops/alloy/checks-jsonl.alloy`를 `/opt/homebrew/etc/alloy/config.alloy`에 덧붙이면 Alloy가 `checks.jsonl`을 읽어 두 곳으로 보냅니다.
+
+| 대상 | 이름 | 레이블 | 값 |
+|---|---|---|---|
+| Loki | `{job="obsidian-blog-checks"}` | `check`, `origin`, `status`, `filename` | 원문 JSON 한 줄, 로그 시각 = 체크 시각 |
+| Prometheus | `post_deploy_check_result` | `check`(H1–H3), `origin`(local·public), `job`, `filename` | 1 = pass, 0 = fail |
+
+- 조각은 같은 설정 안의 `loki.write "default"`를 참조합니다. 이름이 다르면 맞춰 바꿉니다.
+- 게이지는 Alloy 자체 `/metrics`에 노출됩니다. `up`이 Grafana에 보이는 지금 구성(자체 지표 스크레이프 → `prometheus.remote_write`)이면 따로 추가할 것이 없습니다.
+- 체크는 하루 한 번이라 게이지 `max_idle_duration`을 49시간으로 둡니다. 이틀 연속 체크가 없으면 시계열이 사라지고, 아래 규칙은 No data(OK)가 됩니다.
+- Alloy를 재시작하면 게이지 값은 메모리에서 사라지고, 파일은 저장된 위치부터 이어 읽습니다. 다음 체크 전까지 `post_deploy_check_result`가 비어 보이는 것은 정상입니다. 이 구간은 Loki 쿼리로 확인합니다.
+- 적용: 조각 추가 → `alloy fmt`로 문법 확인 → `launchctl kickstart -k gui/$(id -u)/sh.brew.alloy` → Grafana Explore에서 `{job="obsidian-blog-checks"}`가 보이는지 확인.
 
 ### 3. Slack contact point와 알림 규칙 (최신 UI)
 
@@ -112,7 +125,20 @@ Grafana 공식 절차(`Configure Slack for Alerting`, `Configure Grafana-managed
 1. Grafana Cloud 계정 생성 → API 키/username/tenant ID 확인.
 2. Slack Incoming Webhook 생성 → `SLACK_WEBHOOK_URL`.
 3. Alloy 설치 후 위 설정 배치, launchd 등록, 로그·지표 전송 확인.
-4. 대시보드 import(`dashboards.md` §3), 알림 규칙 등록(`alarms.md` §2 A1~A8·§4a 실제 쿼리), 테스트 알림 1회. **Query A가 비어 있으면 `DatasourceError`가 발화**하므로 `alarms.md` §4a의 쿼리를 넣고 No data는 OK로 둡니다. 지금 바로 쓸 수 있는 것은 `up`(Alloy 자체 감시)뿐이고, H1–H3 지표는 F-7 확장 후 사용합니다.
+4. 대시보드 import(`dashboards.md` §3), 알림 규칙 등록(아래 표), 테스트 알림 1회. **Query A가 비어 있으면 `DatasourceError`가 발화**하므로 아래 쿼리를 그대로 넣고 No data는 OK로 둡니다.
+
+**H1–H3 알림 규칙(체크 기록 전송 적용 후)**
+
+| 규칙 | 데이터 소스 | Query A | 조건 | 심각도 |
+|---|---|---|---|---|
+| A1 `/`·글 도달성 실패 | Prometheus | `min by (check, origin) (post_deploy_check_result{check=~"H1|H2"})` | `WHEN last() OF A IS BELOW 1` | P1 |
+| A2 구주소 리디렉션 실패 | Prometheus | `min by (origin) (post_deploy_check_result{check="H3"})` | `WHEN last() OF A IS BELOW 1` | P2 |
+| A3 공개 경로 실패(로그 기준, Alloy 재시작에도 유지) | Loki | `sum by (check) (count_over_time({job="obsidian-blog-checks", origin="public", status="fail"} [26h]))` | `WHEN last() OF A IS ABOVE 0` | P2 |
+| A7 S6 30일 준수율 | Loki | `sum(count_over_time({job="obsidian-blog-checks", check="H1", status="fail"} [30d])) / sum(count_over_time({job="obsidian-blog-checks", check="H1"} [30d]))` | `WHEN last() OF A IS ABOVE 0.001` | P2 |
+| Alloy 자체 감시 | Prometheus | `up` | `WHEN last() OF A IS BELOW 1` | P2 |
+
+- A7은 확인 횟수 기준 실패 비율입니다. 시간 기준 상한(오류 예산 소진율)은 `just slo-report`가 계산합니다.
+- Jenkins 빌드 실패(A4)는 빌드 #43–#45처럼 Install 단계에서 끝나면 post-deploy-check가 돌지 않아 위 규칙으로 잡히지 않습니다. A4는 Jenkins 로그 기반 규칙으로 따로 둡니다.
 5. 플랜·보존 기간 결정(아래 F-5) 후 첫 청구월에 비용 기준선 기록.
 
 ## F-5. 비용 추적과 보존 기간
