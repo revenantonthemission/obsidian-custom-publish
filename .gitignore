@@ -34,6 +34,11 @@ fixtures/vault/Pages/attachment/*.png
 # Playwright MCP session artifacts (snapshots, screenshots).
 .playwright-mcp/
 
+# Job-application exports (PDFs, page renders, extracted text) are kept in
+# private storage, not in this public repo.
+/output/pdf/
+/tmp/pdfs/
+
 # AI harnesses, their workspace records and local configuration are
 # machine-local tooling state, not project source.
 /.aidlc/
