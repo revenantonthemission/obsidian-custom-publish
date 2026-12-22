@@ -6,7 +6,7 @@ name: verify-experiment
 on:
   push:
     branches: ['claude/project-thread-lu66rn']
-    paths-ignore: ['.claude/**', 'CLAUDE.md']
+    paths-ignore: ['.claude/**', 'CLAUDE.md', 'AGENTS.md']
   workflow_dispatch:
 
 permissions:
@@ -21,8 +21,14 @@ jobs:
     # First run (ubuntu-latest, de57be1): everything passed except the
     # end-to-end step, which failed in its own startup teardown check on Linux.
     # This run repeats the same steps on macOS, where the project is developed.
+    # Third round: five identical jobs measure how often the same commit
+    # passes, and two more steps run the checks the earlier rounds left out.
+    strategy:
+      fail-fast: false
+      matrix:
+        attempt: [1, 2, 3, 4, 5]
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     env:
       PUPPETEER_EXECUTABLE_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
       PUPPETEER_SKIP_DOWNLOAD: 'true'
@@ -87,3 +93,36 @@ jobs:
       - name: End-to-end tests
         if: ${{ !cancelled() }}
         run: cd site && npm run test:e2e -- --trace off
+
+      - name: HIG browser checks
+        if: ${{ !cancelled() }}
+        run: cd site && npx playwright test --config playwright.hig.config.ts --trace off
+
+      - name: Link sweep and cross-unit smoke
+        if: ${{ !cancelled() }}
+        run: |
+          cd site
+          node scripts/crossunit/link-sweep.mjs
+          npx playwright test --config playwright.crossunit.config.ts --trace off
+
+  range-probe:
+    # Throwaway: which engines play a video when the server ignores Range?
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+      - name: Make a test video
+        run: |
+          brew install ffmpeg
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=40:size=1280x720:rate=30 \
+            -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/probe.mp4"
+          ls -l "$RUNNER_TEMP/probe.mp4"
+      - name: Install Playwright
+        run: cd site && npm ci && npx playwright install
+      - name: Play it from a 206 server and a 200-only server
+        run: |
+          cp .github/probes/range-probe.mjs site/range-probe.tmp.mjs
+          cd site && node range-probe.tmp.mjs "$RUNNER_TEMP/probe.mp4"
