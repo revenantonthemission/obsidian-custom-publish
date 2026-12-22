@@ -1,0 +1,90 @@
+name: verify-experiment
+
+# Experiment on a work branch only: does the full verification pass on a
+# GitHub-hosted runner? Each step runs even when an earlier one fails, so one
+# run shows every result. Not a release gate; delete with the branch.
+on:
+  push:
+    branches: ['claude/project-thread-lu66rn']
+    paths-ignore: ['.claude/**', 'CLAUDE.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-experiment
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      PUPPETEER_SKIP_DOWNLOAD: 'true'
+      ASTRO_TELEMETRY_DISABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Versions on the runner
+        run: |
+          cargo --version; rustc --version; node --version; npm --version
+          rsync --version | head -1
+          google-chrome --version || true
+
+      - name: Install just, d2, typst, mmdc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y just
+          curl -fsSL https://d2lang.com/install.sh | sh -s --
+          curl -fsSL https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz | tar -xJ
+          sudo mv typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          npm install -g @mermaid-js/mermaid-cli
+          # Chrome on the runner cannot use its sandbox; mmdc reads this file
+          # from the preprocessor's working directory.
+          printf '{"executablePath":"/usr/bin/google-chrome","args":["--no-sandbox"]}\n' > .puppeteer-config.json
+          just --version; d2 --version; typst --version; mmdc --version
+
+      - name: cargo build
+        if: ${{ !cancelled() }}
+        run: cargo build --release --manifest-path preprocessor/Cargo.toml
+
+      - name: cargo test
+        if: ${{ !cancelled() }}
+        run: cargo test --release --manifest-path preprocessor/Cargo.toml
+
+      - name: npm ci
+        if: ${{ !cancelled() }}
+        run: cd site && npm ci
+
+      - name: Preprocess the fixture vault
+        if: ${{ !cancelled() }}
+        run: |
+          ./preprocessor/target/release/obsidian-press ./fixtures/vault/Notes ./content --pages ./fixtures/vault/Pages
+          cp content/search-index.json content/graph.json content/previews.json content/nav-tree.json site/public/
+          node site/scripts/sync-public-assets.mjs content/assets site/public/assets
+
+      - name: Unit tests
+        if: ${{ !cancelled() }}
+        run: cd site && npm run test:unit
+
+      - name: Property tests
+        if: ${{ !cancelled() }}
+        run: cd site && npm run test:pbt
+
+      - name: Site build
+        if: ${{ !cancelled() }}
+        run: cd site && npx astro build
+
+      - name: Install Playwright browsers
+        if: ${{ !cancelled() }}
+        run: cd site && npx playwright install --with-deps
+
+      - name: End-to-end tests
+        if: ${{ !cancelled() }}
+        run: cd site && npm run test:e2e -- --trace off
