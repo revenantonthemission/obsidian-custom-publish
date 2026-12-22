@@ -28,4 +28,4 @@ DocSuri 원래 계획서에는 2026.06.03–07.06의 5주 팀 개발 계획이 �
 
 전화번호, 학점, 학위 명칭, 사용자 수·매출·전후 성능 향상률은 현재 승인된 자료에서 확인하지 못했다. 선택 항목을 억지로 채우기보다 확인된 이메일·학과·졸업일·기술 기여를 사용한다. 이러한 미기재는 경력이나 자격이 없다는 주장도 아니다.
 
-기술적 사실의 상세 근거는 [DocSuri 맥락과 기여 범위](../../portfolio/kakaopay-data-platform/evidence/context-and-scope.md), [파이프라인](../../portfolio/kakaopay-data-platform/evidence/data-pipelines.md), [계약과 품질](../../portfolio/kakaopay-data-platform/evidence/contracts-quality.md), [운영](../../portfolio/kakaopay-data-platform/evidence/operations.md)를 따른다.
+기술적 사실의 상세 근거는 DocSuri 맥락과 기여 범위, 파이프라인, 계약과 품질, 운영 문서를 따른다. 이 네 문서는 2026-12-22에 공개 저장소에서 비공개 보관소로 옮겼다.
