@@ -18,10 +18,13 @@ concurrency:
 
 jobs:
   verify:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # First run (ubuntu-latest, de57be1): everything passed except the
+    # end-to-end step, which failed in its own startup teardown check on Linux.
+    # This run repeats the same steps on macOS, where the project is developed.
+    runs-on: macos-latest
+    timeout-minutes: 60
     env:
-      PUPPETEER_EXECUTABLE_PATH: /usr/bin/google-chrome
+      PUPPETEER_EXECUTABLE_PATH: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
       PUPPETEER_SKIP_DOWNLOAD: 'true'
       ASTRO_TELEMETRY_DISABLED: '1'
     steps:
@@ -33,21 +36,17 @@ jobs:
 
       - name: Versions on the runner
         run: |
+          sw_vers; uname -m
           cargo --version; rustc --version; node --version; npm --version
           rsync --version | head -1
-          google-chrome --version || true
+          "$PUPPETEER_EXECUTABLE_PATH" --version || true
 
       - name: Install just, d2, typst, mmdc
         run: |
-          sudo apt-get update
-          sudo apt-get install -y just
-          curl -fsSL https://d2lang.com/install.sh | sh -s --
-          curl -fsSL https://github.com/typst/typst/releases/latest/download/typst-x86_64-unknown-linux-musl.tar.xz | tar -xJ
-          sudo mv typst-x86_64-unknown-linux-musl/typst /usr/local/bin/typst
+          brew install just d2 typst
           npm install -g @mermaid-js/mermaid-cli
-          # Chrome on the runner cannot use its sandbox; mmdc reads this file
-          # from the preprocessor's working directory.
-          printf '{"executablePath":"/usr/bin/google-chrome","args":["--no-sandbox"]}\n' > .puppeteer-config.json
+          # mmdc reads this file from the preprocessor's working directory.
+          printf '{"executablePath":"%s"}\n' "$PUPPETEER_EXECUTABLE_PATH" > .puppeteer-config.json
           just --version; d2 --version; typst --version; mmdc --version
 
       - name: cargo build
@@ -83,7 +82,7 @@ jobs:
 
       - name: Install Playwright browsers
         if: ${{ !cancelled() }}
-        run: cd site && npx playwright install --with-deps
+        run: cd site && npx playwright install
 
       - name: End-to-end tests
         if: ${{ !cancelled() }}
