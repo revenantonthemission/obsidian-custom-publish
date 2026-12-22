@@ -1,0 +1,57 @@
+name: range-probe-experiment
+
+# Experiment on a work branch only: which browser engines, real Safari
+# included, play and seek a video when the server ignores Range requests?
+# Not a release gate; delete with the branch.
+on:
+  push:
+    branches: ['claude/project-thread-lu66rn']
+    paths: ['.github/probes/**', '.github/workflows/range-probe-experiment.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: range-probe-experiment
+  cancel-in-progress: true
+
+jobs:
+  range-probe:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.14.0'
+      - name: Make two test videos (about 0.6 MB and about 30 MB)
+        run: |
+          brew install ffmpeg
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc=duration=40:size=1280x720:rate=30 \
+            -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/small.mp4"
+          ffmpeg -hide_banner -loglevel error -f lavfi -i testsrc2=duration=60:size=1920x1080:rate=30 \
+            -vf noise=alls=40:allf=t -c:v libx264 -preset veryfast -b:v 4M -minrate 4M -maxrate 4M -bufsize 8M \
+            -pix_fmt yuv420p -movflags +faststart "$RUNNER_TEMP/large.mp4"
+          ls -l "$RUNNER_TEMP"/*.mp4
+      - name: Install Playwright
+        run: cd site && npm ci && npx playwright install
+      - name: Allow automation of Safari
+        run: |
+          sw_vers
+          sudo safaridriver --enable || true
+          /usr/bin/safaridriver --version || true
+      - name: Small file, unpaced
+        if: ${{ !cancelled() }}
+        env:
+          PACE_MS: '0'
+        run: |
+          cp .github/probes/range-probe.mjs site/range-probe.tmp.mjs
+          cd site && node range-probe.tmp.mjs "$RUNNER_TEMP/small.mp4"
+      - name: Large file, paced at about 1 MB per second
+        if: ${{ !cancelled() }}
+        env:
+          PACE_MS: '64'
+        run: |
+          cp .github/probes/range-probe.mjs site/range-probe.tmp.mjs
+          cd site && node range-probe.tmp.mjs "$RUNNER_TEMP/large.mp4"

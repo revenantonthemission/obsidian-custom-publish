@@ -6,7 +6,7 @@ name: verify-experiment
 on:
   push:
     branches: ['claude/project-thread-lu66rn']
-    paths-ignore: ['.claude/**', 'CLAUDE.md', 'AGENTS.md']
+    paths-ignore: ['.claude/**', 'CLAUDE.md', 'AGENTS.md', '.github/**']
   workflow_dispatch:
 
 permissions:
