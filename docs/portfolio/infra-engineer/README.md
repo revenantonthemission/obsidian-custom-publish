@@ -15,12 +15,14 @@ Lead with an operational problem, the intervention and what was actually verifie
 
 | Infrastructure topic | Selected source facts | Supporting material |
 | --- | --- | --- |
-| Contention and workload isolation | `project-docsuri-problem-backfill-contention`, `project-docsuri-key-decisions-0-text`, `project-docsuri-outcomes-0-text` | [Operations O1](../kakaopay-data-platform/evidence/operations.md#o1-대량-수집과-사용자-요청의-실행-경계를-분리하고-부하로-확인), linked search-recovery commit and worker PR |
-| IaC versus actual runtime state | `project-docsuri-outcomes-runtime-diagnosis` | [Operations O2](../kakaopay-data-platform/evidence/operations.md#o2-큐-적체를-처리-코드가-아닌-실제-autoscaling-설정의-drift로-좁힘) |
-| Deployment, retries and rollback | `project-docsuri-decision-index-cutover`, `project-docsuri-decision-retry-watermarks`, `project-docsuri-architecture-deployment-boundaries` | [Pipeline evidence](../kakaopay-data-platform/evidence/data-pipelines.md), [operations O7](../kakaopay-data-platform/evidence/operations.md#o7-iam기존-리소스도메인에서-생긴-배포-실패의-경계를-좁힘) |
-| Cost controls | `project-docsuri-decision-cost-quotas` | [Operations O5](../kakaopay-data-platform/evidence/operations.md#o5-비용-상태를-실제-실행-제어에-연결하고-계측의-한계를-명시) |
-| Migration, monitoring and recovery | `project-docsuri-architecture-local-runtime`, `project-docsuri-outcomes-recovery-checks` | [Operations O3–O6](../kakaopay-data-platform/evidence/operations.md) |
+| Contention and workload isolation | `project-docsuri-problem-backfill-contention`, `project-docsuri-key-decisions-0-text`, `project-docsuri-outcomes-0-text` | Operations O1 (private), linked search-recovery commit and worker PR |
+| IaC versus actual runtime state | `project-docsuri-outcomes-runtime-diagnosis` | Operations O2 (private) |
+| Deployment, retries and rollback | `project-docsuri-decision-index-cutover`, `project-docsuri-decision-retry-watermarks`, `project-docsuri-architecture-deployment-boundaries` | Pipeline evidence (private), operations O7 (private) |
+| Cost controls | `project-docsuri-decision-cost-quotas` | Operations O5 (private) |
+| Migration, monitoring and recovery | `project-docsuri-architecture-local-runtime`, `project-docsuri-outcomes-recovery-checks` | Operations O3–O6 (private) |
 | CI/CD failure handling | `project-obsidian-custom-publish-problem-renderer-exit`, `project-obsidian-custom-publish-key-decisions-0-text`, both outcome paragraphs | [Renderer failure propagation commit](https://github.com/revenantonthemission/obsidian-custom-publish/commit/f82c9eb370f34470d0c930b9e89630f7fceb278e), repository `Jenkinsfile` and preprocessor tests |
+
+Supporting material marked (private) is the DocSuri evidence dossier. It was moved out of this public repository to private storage on 2026-12-22.
 
 The DocSuri role paragraph identifies the four-person team and the candidate's data-pipeline/infrastructure responsibilities. The AWS incident is dated July 2026; the August migration paragraph explicitly identifies the later single-host setup. The drift example is a diagnosis, not a claim that the backlog was drained. The recovery result distinguishes an AWS snapshot reaching `available` from local dump creation and a complete restore drill. Verification limits and outstanding data/access-control issues stay with the case study.
 

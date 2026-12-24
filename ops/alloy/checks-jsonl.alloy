@@ -1,0 +1,75 @@
+// post-deploy-check 결과(checks.jsonl)를 Grafana Cloud로 보냅니다.
+//
+// 이 파일은 /opt/homebrew/etc/alloy/config.alloy에 덧붙이는 조각입니다.
+// 같은 설정에 이미 있는 두 컴포넌트를 참조합니다. 이름이 다르면 맞춰 바꿉니다.
+//   - loki.write "default"         : Loki 전송
+//   - prometheus.exporter.self 스크레이프 : Alloy 자체 지표(`up`) 전송
+//
+// 결과
+//   - Loki 스트림 {job="obsidian-blog-checks", check, origin, status}
+//   - Prometheus 게이지 post_deploy_check_result{check, origin} = 1(pass) / 0(fail)
+//     loki.process의 지표는 Alloy 자체 /metrics에 노출되므로, 이미 전송 중인
+//     자체 지표 스크레이프를 타고 함께 올라갑니다.
+
+local.file_match "obsidian_blog_checks" {
+  path_targets = [{
+    __path__ = "/Users/revenantonthemission/Library/Logs/obsidian-blog/checks.jsonl",
+    job      = "obsidian-blog-checks",
+  }]
+  sync_period = "1m"
+}
+
+loki.source.file "obsidian_blog_checks" {
+  targets    = local.file_match.obsidian_blog_checks.targets
+  forward_to = [loki.process.obsidian_blog_checks.receiver]
+}
+
+loki.process "obsidian_blog_checks" {
+  forward_to = [loki.write.default.receiver]
+
+  stage.json {
+    expressions = {
+      check     = "",
+      origin    = "",
+      status    = "",
+      timestamp = "",
+    }
+  }
+
+  // 체크를 실행한 시각을 로그 시각으로 씁니다(파일을 늦게 읽어도 시각이 맞도록).
+  stage.timestamp {
+    source = "timestamp"
+    format = "RFC3339"
+  }
+
+  // 게이지 레이블은 이 시점의 로그 레이블을 물려받습니다. status를 여기서 붙이면
+  // pass/fail이 별도 시계열로 갈라지므로, status 레이블은 지표를 만든 뒤에 붙입니다.
+  stage.labels {
+    values = {
+      check  = "",
+      origin = "",
+    }
+  }
+
+  stage.template {
+    source   = "ok"
+    template = "{{ if eq .status \"pass\" }}1{{ else }}0{{ end }}"
+  }
+
+  stage.metrics {
+    metric.gauge {
+      name        = "result"
+      prefix      = "post_deploy_check_"
+      description = "Last post-deploy check result per check and origin (1 pass, 0 fail)."
+      source      = "ok"
+      action      = "set"
+      // 체크는 하루 한 번(야간 배포) 돕니다. 기본 5m이면 다음 체크 전에 시계열이 사라집니다.
+      max_idle_duration = "49h"
+    }
+  }
+
+  // LogQL로 실패만 거르도록 status는 Loki 레이블로만 둡니다. 원문 JSON은 그대로 남습니다.
+  stage.labels {
+    values = { status = "" }
+  }
+}
