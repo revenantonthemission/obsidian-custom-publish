@@ -14,11 +14,14 @@ pipeline {
     }
 
     environment {
-        WEB_ROOT      = "${env.BLOG_WEB_ROOT ?: '/Users/revenantonthemission/Sites/obsidian-blog'}"
-        VAULT_PATH    = "${env.OBSIDIAN_VAULT_PATH ?: '/Users/revenantonthemission/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Vault/Areas/Notes'}"
+        // Defaults follow the home folder of the account that runs Jenkins, so
+        // they survive a rebuilt Mac or a renamed account. Override them in
+        // Jenkins' global environment variables, not here.
+        WEB_ROOT      = "${env.BLOG_WEB_ROOT ?: env.HOME + '/Sites/obsidian-blog'}"
+        VAULT_PATH    = "${env.OBSIDIAN_VAULT_PATH ?: env.HOME + '/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Vault/Areas/Notes'}"
         // Site pages (U1 BR7.1): read only, never stamped. Until the owner
         // creates the folder, Preprocess prints a "not found" notice and goes on.
-        PAGES_PATH    = "${env.OBSIDIAN_PAGES_PATH ?: '/Users/revenantonthemission/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Vault/Areas/Pages'}"
+        PAGES_PATH    = "${env.OBSIDIAN_PAGES_PATH ?: env.HOME + '/Library/Mobile Documents/iCloud~md~obsidian/Documents/Obsidian Vault/Areas/Pages'}"
         // mmdc renders Mermaid through puppeteer, which needs a browser. The
         // local checkout supplies one via `.puppeteer-config.json`, but that
         // file is gitignored, so a CI workspace never receives it and every

@@ -59,6 +59,14 @@ describe('check-drift', () => {
     expect(checks.find((check) => check.name === 'webRoot/tags')?.ok).toBe(false);
   });
 
+  it('looks for the web root under the current home folder by default', () => {
+    const { home } = fixture();
+    const checks = buildChecks(baseline, { home, webRoot: '' });
+    expect(checks.find((check) => check.name === 'webRoot/index.html')?.file).toBe(
+      join(home, 'Sites/obsidian-blog/index.html')
+    );
+  });
+
   it('formats results with OK and DRIFT markers', () => {
     const text = formatChecks([
       { name: 'blogPlist', ok: true, detail: '일치', file: '' },

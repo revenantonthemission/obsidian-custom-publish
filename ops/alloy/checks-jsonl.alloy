@@ -13,7 +13,7 @@
 
 local.file_match "obsidian_blog_checks" {
   path_targets = [{
-    __path__ = "/Users/revenantonthemission/Library/Logs/obsidian-blog/checks.jsonl",
+    __path__ = sys.env("HOME") + "/Library/Logs/obsidian-blog/checks.jsonl",
     job      = "obsidian-blog-checks",
   }]
   sync_period = "1m"

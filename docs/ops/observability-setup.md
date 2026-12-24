@@ -35,7 +35,7 @@
 
 ```hcl
 loki.source.file "blog" {
-  targets    = [{ __path__ = "/Users/revenantonthemission/Library/Logs/obsidian-blog-*.log" }]
+  targets    = [{ __path__ = sys.env("HOME") + "/Library/Logs/obsidian-blog-*.log" }]
   forward_to = [loki.write.default.receiver]
 
   file_match {
