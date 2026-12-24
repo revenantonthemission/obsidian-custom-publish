@@ -31,7 +31,7 @@
 - 토큰 스코프가 부족하면 `remotecfg`는 `invalid scope requested`, 전송은 401 `invalid scope requested`, 빈 값이면 `invalid token`이 납니다.
 - 설정 변경 후 재시작: `launchctl kickstart -k gui/$(id -u)/sh.brew.alloy`
 
-### 2. Alloy 설정(`~/.config/alloy/config.alloy`)
+### 2. Alloy 설정(`/opt/homebrew/etc/alloy/config.alloy`)
 
 > 실제로 쓰는 전체 설정은 `ops/alloy/config.alloy`(본문)와 `ops/alloy/checks-jsonl.alloy`(체크 기록)에 있고, 설치 순서는 [mac-mini-restore.md](mac-mini-restore.md) 6단계에 있습니다. 아래는 구성 요소를 설명하기 위한 예입니다.
 

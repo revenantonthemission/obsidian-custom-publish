@@ -31,7 +31,14 @@ npm install -g @mermaid-js/mermaid-cli
 npx puppeteer browsers install chrome-headless-shell
 ```
 
-저장소를 clone하고 `cd site && npm ci`를 한 번 실행합니다. 아래에서 쓸 값을 정해 둡니다.
+저장소를 clone하고 `cd site && npm ci`를 한 번 실행합니다.
+
+Jenkins에 맡기지 않고 Mac에서 직접 전처리하려면 두 가지가 더 필요합니다.
+
+- `cargo build --release --locked --manifest-path preprocessor/Cargo.toml`
+- mermaid 그림을 그릴 브라우저 지정. `.puppeteer-config.json`은 git이 무시하는 파일이라 clone에 없습니다. `PUPPETEER_EXECUTABLE_PATH`에 `~/.cache/puppeteer/chrome-headless-shell/` 아래의 실행 파일 경로를 넣습니다. 없는 브라우저를 가리키면 mermaid 그림이 모두 실패합니다. Jenkins는 이 경로를 스스로 찾습니다.
+
+아래에서 쓸 값을 정해 둡니다.
 
 ```zsh
 REPO=<clone한 폴더의 절대 경로>
@@ -102,7 +109,7 @@ curl -sI http://127.0.0.1:8080/ | head -1    # 여전히 블로그의 200
    launchctl kickstart -k gui/$UID/homebrew.mxcl.jenkins
    ```
 
-3. 경로는 `Jenkinsfile`이 홈 폴더를 기준으로 잡습니다. 다른 곳을 쓸 때만 Jenkins 관리 → System → Global properties → Environment variables에 `BLOG_WEB_ROOT`, `OBSIDIAN_VAULT_PATH`, `OBSIDIAN_PAGES_PATH`, `PUPPETEER_EXECUTABLE_PATH`를 넣습니다.
+3. 경로는 `Jenkinsfile`이 Jenkins를 실행하는 계정의 홈 폴더를 기준으로 잡습니다. 이 기본값은 2026-12-25에 넣었고 Jenkins에서 아직 돌려 보지 않았습니다(이 Mac에는 아래 전역 변수가 이미 있어 그 값이 먼저 쓰입니다). 확인되기 전까지, 또는 다른 곳을 쓸 때는 Jenkins 관리 → System → Global properties → Environment variables에 `BLOG_WEB_ROOT`, `OBSIDIAN_VAULT_PATH`, `OBSIDIAN_PAGES_PATH`, `PUPPETEER_EXECUTABLE_PATH`를 넣습니다.
 4. macOS가 java의 iCloud Drive 접근을 물으면 허용합니다. 전체 디스크 접근 권한은 필요 없습니다.
 5. 볼트를 다 받은 뒤 작업을 켭니다. 야간 실행은 매일 0시대에 한 번 돌고 `develop`을 배포합니다.
 
@@ -118,6 +125,7 @@ mkdir -p ~/.config/alloy /opt/homebrew/etc/alloy /opt/homebrew/var/lib/alloy/dat
 chmod 700 ~/.config/alloy
 render "$REPO/ops/mac/launchd/sh.brew.alloy.plist" > ~/Library/LaunchAgents/sh.brew.alloy.plist
 cat "$REPO/ops/alloy/config.alloy" "$REPO/ops/alloy/checks-jsonl.alloy" > /opt/homebrew/etc/alloy/config.alloy
+chmod 600 /opt/homebrew/etc/alloy/config.alloy
 ```
 
 1. 소유자가 Grafana Cloud의 Access Policies에서 `metrics:write`와 `logs:write` 권한만 있는 토큰을 만들고, 옛 토큰은 지웁니다. 토큰은 화면에 보이지 않게 넣습니다.
@@ -127,7 +135,7 @@ cat "$REPO/ops/alloy/config.alloy" "$REPO/ops/alloy/checks-jsonl.alloy" > /opt/h
    ```
 
 2. `/opt/homebrew/etc/alloy/config.alloy`의 `<LOKI_URL>`, `<LOKI_USER>`, `<PROM_URL>`, `<PROM_USER>`를 스택 화면의 값으로 바꿉니다.
-3. `alloy fmt`와 `alloy validate`로 확인하고 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/sh.brew.alloy.plist`로 켭니다. 설정을 바꾼 뒤에는 `launchctl kickstart -k gui/$UID/sh.brew.alloy`로 다시 시작합니다.
+3. `alloy fmt -w <설정 파일>`과 `alloy validate <설정 파일>`로 확인하고 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/sh.brew.alloy.plist`로 켭니다. 설정을 바꾼 뒤에는 `launchctl kickstart -k gui/$UID/sh.brew.alloy`로 다시 시작합니다.
 4. Grafana Explore에서 `up`과 `{job="obsidian-blog"}`가 보이는지 확인합니다. 알림 규칙과 Slack 연결은 Grafana 쪽에 남아 있습니다. 자세한 내용은 [observability-setup.md](observability-setup.md)에 있습니다.
 
 Jenkins는 첫 실행 때 초기 관리자 비밀번호를 로그에 적습니다. 견본은 Jenkins 로그를 끝에서부터 읽어 그 줄을 보내지 않습니다. 이 설정을 빼지 않습니다. 로그 파일을 지웠다가 launchd가 새로 만들면 다른 계정도 읽을 수 있는 권한(644)이 되므로 600으로 되돌립니다.
