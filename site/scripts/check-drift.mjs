@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const DEFAULT_BASELINE = fileURLToPath(new URL('../config/drift-baseline.json', import.meta.url));
-const DEFAULT_WEB_ROOT = '/Users/revenantonthemission/Sites/obsidian-blog';
+const DEFAULT_WEB_ROOT = 'Sites/obsidian-blog';
 
 export function loadBaseline(path = DEFAULT_BASELINE) {
   return JSON.parse(readFileSync(path, 'utf8'));
@@ -28,7 +28,7 @@ export function buildChecks(
           : spec.contains.filter((value) => !text.includes(value)).join(', ') || '일치',
     });
   }
-  const root = webRoot || DEFAULT_WEB_ROOT;
+  const root = webRoot || join(home, DEFAULT_WEB_ROOT);
   for (const name of baseline.webRoot.expected) {
     checks.push({
       name: `webRoot/${name}`,
