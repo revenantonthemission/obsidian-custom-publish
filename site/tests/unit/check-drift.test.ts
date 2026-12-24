@@ -1,6 +1,7 @@
-import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { buildChecks, formatChecks, loadBaseline } from '../../scripts/check-drift.mjs';
 
@@ -65,6 +66,23 @@ describe('check-drift', () => {
     expect(checks.find((check) => check.name === 'webRoot/index.html')?.file).toBe(
       join(home, 'Sites/obsidian-blog/index.html')
     );
+  });
+
+  it('accepts the restore templates kept in ops/mac', () => {
+    const { home, webRoot } = fixture();
+    const templates = fileURLToPath(new URL('../../../ops/mac/', import.meta.url));
+    for (const label of ['dev.rvnnt.blog', 'homebrew.mxcl.jenkins']) {
+      copyFileSync(
+        join(templates, `launchd/${label}.plist`),
+        join(home, `Library/LaunchAgents/${label}.plist`)
+      );
+    }
+    copyFileSync(
+      join(templates, 'cloudflared/obsidian-blog.yml'),
+      join(home, '.cloudflared/obsidian-blog.yml')
+    );
+    const checks = buildChecks(baseline, { home, webRoot });
+    expect(checks.filter((check) => !check.ok)).toEqual([]);
   });
 
   it('formats results with OK and DRIFT markers', () => {

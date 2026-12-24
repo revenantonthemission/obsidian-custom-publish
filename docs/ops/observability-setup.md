@@ -33,6 +33,8 @@
 
 ### 2. Alloy 설정(`~/.config/alloy/config.alloy`)
 
+> 실제로 쓰는 전체 설정은 `ops/alloy/config.alloy`(본문)와 `ops/alloy/checks-jsonl.alloy`(체크 기록)에 있고, 설치 순서는 [mac-mini-restore.md](mac-mini-restore.md) 6단계에 있습니다. 아래는 구성 요소를 설명하기 위한 예입니다.
+
 ```hcl
 loki.source.file "blog" {
   targets    = [{ __path__ = sys.env("HOME") + "/Library/Logs/obsidian-blog-*.log" }]

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>dev.rvnnt.tunnel</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/opt/homebrew/bin/cloudflared</string>
+		<string>--no-autoupdate</string>
+		<string>--config</string>
+		<string>__HOME__/.cloudflared/obsidian-blog.yml</string>
+		<string>tunnel</string>
+		<string>run</string>
+		<string>obsidian-blog</string>
+	</array>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/obsidian-blog-tunnel.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/obsidian-blog-tunnel.log</string>
+</dict>
+</plist>
