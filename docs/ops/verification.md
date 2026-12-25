@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | `just verify-node` | 실행 중인 Node가 `.node-version`과 같은지 | 어디서나 |
 | `just verify-install` | (검사 아님) 사이트 의존성을 잠금 파일대로 새로 설치 | 새 클론, CI |
-| `just verify-fast` | Rust 테스트, 픽스처 볼트 전처리, 단위 테스트, 속성 테스트, 사이트 빌드. 브라우저 없음 | Linux, macOS |
+| `just verify-fast` | 운영 스크립트(`ops/verify/`, `ops/watch/`)의 테스트, Rust 테스트, 픽스처 볼트 전처리, 단위 테스트, 속성 테스트, 사이트 빌드. 브라우저 없음 | Linux, macOS |
 | `just verify-content` | 빌드 결과의 내부 링크가 모두 실제 파일로 이어지는지 | Linux, macOS |
 | `just verify` | 위 전부에 더해 교차 단위 no-JS 검사와 E2E 묶음 | macOS |
 | `just verify-hig` | HIG 브라우저 검사 묶음 (약 1,350개, 20분쯤) | Mac (판정에는 아직 안 들어감) |

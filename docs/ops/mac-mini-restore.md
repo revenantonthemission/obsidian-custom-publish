@@ -146,5 +146,7 @@ Jenkins는 첫 실행 때 초기 관리자 비밀번호를 로그에 적습니�
 - 네 서비스를 하나씩 `launchctl kickstart -k`로 다시 시작해 스스로 돌아오는지 봅니다.
 - `lsof -nP -iTCP -sTCP:LISTEN`에서 8080, 8081, 12345가 127.0.0.1에만 열려 있는지 봅니다.
 - 다음 날 0시대 실행이 성공했는지, `~/Library/Logs/obsidian-blog/checks.jsonl`에 새 줄이 생겼는지 봅니다.
+- 발행 하트비트의 주소 파일(`~/.config/obsidian-blog/publish-heartbeat.url`)은 Mac과 함께 사라집니다. [monitoring.md](monitoring.md)의 "하트비트 두 개" 5번으로 다시 만듭니다. 없으면 발행은 되지만 26시간 뒤에 경보가 울립니다.
+- 밖에서 `node ops/watch/check-published-build.mjs --origin https://rvnnt.dev`가 `fresh`인지 봅니다.
 
 네 서비스는 모두 로그인한 뒤에 뜹니다. FileVault가 켜져 있으면 정전 뒤 자동으로 재시작해도 누군가 로그인하기 전까지 사이트가 열리지 않습니다.
