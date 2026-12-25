@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::code::CodeMask;
 use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
@@ -72,13 +73,17 @@ pub fn slugify_heading(heading: &str) -> String {
 
 /// Extract all headings from markdown content and return their slugs.
 /// Handles duplicate headings by appending -1, -2, etc. (matching rehype-slug).
-fn extract_headings(content: &str) -> Vec<String> {
+///
+/// `content` is a body whose code `mask` has taken out, so a line of code
+/// that starts with `#` is not counted. The slug is made from the heading as
+/// written, code in it included.
+fn extract_headings(content: &str, mask: &CodeMask) -> Vec<String> {
     let mut slugs = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
 
     for cap in HEADING_RE.captures_iter(content) {
-        let raw = cap[2].trim();
-        let base_slug = slugify_heading(raw);
+        let raw = mask.restore(cap[2].trim());
+        let base_slug = slugify_heading(&raw);
         let count = counts.entry(base_slug.clone()).or_insert(0);
         let slug = if *count == 0 {
             base_slug.clone()
@@ -94,12 +99,16 @@ fn extract_headings(content: &str) -> Vec<String> {
 
 /// Extract block ID annotations (`^block-id`) from markdown content.
 /// Returns a map of block_id -> the line text (without the `^block-id` suffix).
-fn extract_blocks(content: &str) -> HashMap<String, String> {
+///
+/// `content` is a body whose code `mask` has taken out, so `^word` at the
+/// end of a line of code names no block. The text kept is the line as
+/// written.
+fn extract_blocks(content: &str, mask: &CodeMask) -> HashMap<String, String> {
     let mut blocks = HashMap::new();
     for line in content.lines() {
         if let Some(cap) = BLOCK_ID_RE.captures(line) {
             let block_id = cap[1].to_string();
-            let text = BLOCK_ID_RE.replace(line, "").trim().to_string();
+            let text = mask.restore(BLOCK_ID_RE.replace(line, "").trim());
             blocks.insert(block_id, text);
         }
     }
@@ -305,9 +314,12 @@ fn read_note(
     let updated = git_dates.get(path).cloned();
     let created = frontmatter.created.or_else(|| file_created_date(path));
 
-    // Extract headings and blocks during the scan to avoid re-parsing.
-    let headings = extract_headings(body);
-    let blocks = extract_blocks(body);
+    // Extract headings and blocks during the scan to avoid re-parsing. They
+    // are looked for outside code.
+    let mut mask = CodeMask::default();
+    let outside_code = mask.hide(body);
+    let headings = extract_headings(&outside_code, &mask);
+    let blocks = extract_blocks(&outside_code, &mask);
 
     let post = PostMeta {
         slug,

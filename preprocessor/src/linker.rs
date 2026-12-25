@@ -1,9 +1,14 @@
 use std::collections::HashSet;
 
-use crate::syntax::WIKILINK_RE;
+use crate::syntax::{WIKILINK_RE, frontmatter_range};
+use crate::transform::masked_body;
 use crate::types::{GraphEdge, GraphJson, GraphNode, Link, LinkGraph, VaultIndex};
 
 /// Parse all wikilinks in the vault and build forward/back link maps.
+///
+/// A link in the frontmatter counts. In the body, a link written inside code
+/// is text and does not count: the body is read the way the transform reads
+/// it (`transform::masked_body`).
 pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
     let wikilink_re = &*WIKILINK_RE;
     let n = index.posts.len();
@@ -12,11 +17,20 @@ pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
     let mut backlink_sets: Vec<HashSet<String>> = vec![HashSet::new(); n];
 
     for (i, post) in index.posts.iter().enumerate() {
-        for cap in wikilink_re.captures_iter(&post.raw_content) {
-            let target_name = cap[1].trim();
-
+        let frontmatter =
+            frontmatter_range(&post.raw_content).map_or("", |range| &post.raw_content[range]);
+        let (mask, body) = masked_body(&post.raw_content);
+        let targets = wikilink_re
+            .captures_iter(frontmatter)
+            .map(|cap| cap[1].trim().to_string())
+            .chain(
+                wikilink_re
+                    .captures_iter(&body)
+                    .map(|cap| mask.restore(cap[1].trim())),
+            );
+        for target_name in targets {
             // Resolve target name to a post via name_map
-            if let Some(&target_idx) = index.name_map.get(target_name) {
+            if let Some(&target_idx) = index.name_map.get(target_name.as_str()) {
                 let target_slug = index.posts[target_idx].slug.clone();
                 let source_slug = post.slug.clone();
 

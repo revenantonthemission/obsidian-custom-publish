@@ -138,6 +138,143 @@ pub fn code_map(text: &str) -> CodeMap {
     map
 }
 
+/// The marks around the number of a piece of code that a [`CodeMask`] took
+/// out of a text. Noncharacters: no text a person wrote holds them, and to
+/// Markdown and to every pattern in the preprocessor they are plain
+/// characters that match nothing.
+const MASK_OPEN: char = '\u{FDD0}';
+const MASK_CLOSE: char = '\u{FDD1}';
+
+/// Code taken out of a text while passes that do not know what code is run
+/// over it.
+///
+/// The passes of `transform.rs` find Obsidian syntax with patterns, line by
+/// line. Run over a note as written they find it inside code too: a link in
+/// a code block becomes an `<a>` tag, which the reader then sees as text. So
+/// the code leaves first (`hide`), each piece replaced by a mark that no
+/// pattern matches, and comes back when the passes are done (`restore`).
+///
+/// What leaves: the lines of every code block, fenced or indented, and every
+/// code span outside a caption (`CodeSpan::in_caption`). What stays: the
+/// fence lines, because a pass reads the language from them, and the quote
+/// markers and the indentation in front of a line of code, because a pass
+/// tells a quote, a callout or a list item by them. Every line of code gets a
+/// mark of its own, so the text keeps its lines.
+///
+/// One mask can hide several texts, the note and the notes it embeds, and
+/// restores all of them at once.
+///
+/// The code is the code of the strict reading (see "Math is read twice").
+/// Code that only the loose reading sees stays in the text, where a pass may
+/// change it. That takes a note that mixes `$` and backticks in a way the two
+/// readings part on, and what goes wrong is how a line of code looks, not
+/// what is published.
+#[derive(Debug, Default)]
+pub struct CodeMask {
+    pieces: Vec<String>,
+}
+
+impl CodeMask {
+    /// Take the code out of `text`, a note body or a part of one. A mark
+    /// character that `text` already holds is dropped first, so every mark in
+    /// the result is one that this mask wrote.
+    pub fn hide(&mut self, text: &str) -> String {
+        let text = without_marks(text);
+        let map = code_map(&text);
+
+        let mut pieces = Vec::new();
+        for block in &map.blocks {
+            for range in &block.text {
+                line_pieces(&text, range.clone(), false, &mut pieces);
+            }
+        }
+        for span in map.spans.iter().filter(|span| !span.in_caption) {
+            line_pieces(&text, span.range.clone(), true, &mut pieces);
+        }
+        pieces.sort_by_key(|piece| piece.start);
+
+        let mut hidden = String::with_capacity(text.len());
+        let mut at = 0;
+        for piece in pieces {
+            // Code blocks and code spans do not overlap. A piece that starts
+            // inside the one before it stays in the text.
+            if piece.start < at {
+                continue;
+            }
+            hidden.push_str(&text[at..piece.start]);
+            hidden.push(MASK_OPEN);
+            hidden.push_str(&self.pieces.len().to_string());
+            hidden.push(MASK_CLOSE);
+            self.pieces.push(text[piece.clone()].to_string());
+            at = piece.end;
+        }
+        hidden.push_str(&text[at..]);
+        hidden
+    }
+
+    /// Put the code back. A mark that a pass copied comes back in every
+    /// copy. A mark character that is not part of a mark of this mask is
+    /// dropped.
+    pub fn restore(&self, text: &str) -> String {
+        let mut restored = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(open) = rest.find([MASK_OPEN, MASK_CLOSE]) {
+            restored.push_str(&rest[..open]);
+            let mark = rest[open..].chars().next().unwrap_or(MASK_OPEN);
+            rest = &rest[open + mark.len_utf8()..];
+            if mark == MASK_CLOSE {
+                continue;
+            }
+            let piece = rest.find(MASK_CLOSE).and_then(|close| {
+                let number = &rest[..close];
+                if number.is_empty() || !number.bytes().all(|byte| byte.is_ascii_digit()) {
+                    return None;
+                }
+                let piece = self.pieces.get(number.parse::<usize>().ok()?)?;
+                Some((piece, close))
+            });
+            if let Some((piece, close)) = piece {
+                restored.push_str(piece);
+                rest = &rest[close + MASK_CLOSE.len_utf8()..];
+            }
+        }
+        restored.push_str(rest);
+        restored
+    }
+}
+
+/// `text` without the characters a mask writes its marks with.
+fn without_marks(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.contains([MASK_OPEN, MASK_CLOSE]) {
+        text.replace([MASK_OPEN, MASK_CLOSE], "").into()
+    } else {
+        text.into()
+    }
+}
+
+/// Split a stretch of code into one piece per line, line ends left out.
+///
+/// A code span that runs over lines sits in a paragraph. Each of its lines
+/// after the first may start with the indentation and the quote markers of
+/// the paragraph's container, which are not code and stay outside the piece.
+/// The lines of a code block need no such care: the parser reports them
+/// without what belongs to the container.
+fn line_pieces(text: &str, range: Range<usize>, span: bool, pieces: &mut Vec<Range<usize>>) {
+    let mut start = range.start;
+    for (index, line) in text[range].split_inclusive('\n').enumerate() {
+        let code = line.trim_end_matches(['\n', '\r']);
+        let lead = if span && index > 0 {
+            code.len() - code.trim_start_matches([' ', '\t', '>']).len()
+        } else {
+            0
+        };
+        if lead < code.len() {
+            pieces.push(start + lead..start + code.len());
+        }
+        start += line.len();
+    }
+}
+
 /// Read `text` the loose way and record in `map`, which holds the strict
 /// reading, where the two differ.
 fn compare_with_loose_reading(text: &str, map: &mut CodeMap) {
@@ -732,5 +869,200 @@ mod tests {
         let (seen, loose_only) = readings(text);
         assert_eq!(seen, [("`span`", true)]);
         assert!(loose_only.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod mask_tests {
+    use proptest::prelude::*;
+
+    use super::{CodeMask, MASK_CLOSE, MASK_OPEN};
+
+    /// A text with its marks shown as `<n>`.
+    fn show(text: &str) -> String {
+        text.replace(MASK_OPEN, "<").replace(MASK_CLOSE, ">")
+    }
+
+    /// `text` with its code out.
+    fn hidden(text: &str) -> String {
+        show(&CodeMask::default().hide(text))
+    }
+
+    #[test]
+    fn text_without_code_stays_as_it_is() {
+        let text = "plain [[link]] and ==mark==\n\n> [!note] title\n> body ^id\n";
+        assert_eq!(hidden(text), text);
+        assert_eq!(hidden(""), "");
+    }
+
+    #[test]
+    fn a_code_block_gives_up_its_lines_and_keeps_its_fences() {
+        assert_eq!(
+            hidden("```JS\n[[a]]\n\n  ==b==\n```\nafter [[c]]\n"),
+            "```JS\n<0>\n\n<1>\n```\nafter [[c]]\n"
+        );
+        assert_eq!(hidden("~~~md\n> [!note] x\n~~~\n"), "~~~md\n<0>\n~~~\n");
+        // A longer fence holds a shorter one as code.
+        assert_eq!(
+            hidden("````md\n```js\n[[a]]\n```\n````\n"),
+            "````md\n<0>\n<1>\n<2>\n````\n"
+        );
+        // Left open, the block runs to the end of the text.
+        assert_eq!(hidden("text\n\n```\n[[a]]\n"), "text\n\n```\n<0>\n");
+    }
+
+    #[test]
+    fn code_in_a_quote_or_a_list_item_keeps_what_stands_before_it() {
+        assert_eq!(
+            hidden("> ```\n> [[a]]\n>\n>   b\n> ```\n"),
+            "> ```\n> <0>\n>\n> <1>\n> ```\n"
+        );
+        assert_eq!(
+            hidden("- item\n\n  ```\n  [[a]]\n  ```\n"),
+            "- item\n\n  ```\n  <0>\n  ```\n"
+        );
+    }
+
+    #[test]
+    fn an_indented_code_block_gives_up_its_lines() {
+        assert_eq!(
+            hidden("para\n\n    [[a]]\n\n    b\n      c\n\nafter\n"),
+            "para\n\n    <0>\n\n    <1>\n    <2>\n\nafter\n"
+        );
+    }
+
+    #[test]
+    fn a_code_span_leaves_in_one_piece_for_each_of_its_lines() {
+        assert_eq!(hidden("see `[[a]]` and ``b ` c``\n"), "see <0> and <1>\n");
+        // Over two lines, in a quote and in a list item: the quote marker
+        // and the indentation of the second line stay.
+        assert_eq!(hidden("> a `b\n> c` d\n"), "> a <0>\n> <1> d\n");
+        assert_eq!(hidden("- a `b\n  c` d\n"), "- a <0>\n  <1> d\n");
+        assert_eq!(hidden("> - a `b\n>   c` d\n"), "> - a <0>\n>   <1> d\n");
+    }
+
+    #[test]
+    fn a_code_span_in_a_caption_stays() {
+        let text = "[[Note|the `foo` fn]] and ![a `b`](c.png)\n\n![[img.png|Figure `x`]]\n";
+        assert_eq!(hidden(text), text);
+    }
+
+    #[test]
+    fn line_ends_of_either_kind_stay() {
+        assert_eq!(
+            hidden("```\r\na\r\nb\r\n```\r\nc `d`\r\n"),
+            "```\r\n<0>\r\n<1>\r\n```\r\nc <2>\r\n"
+        );
+    }
+
+    #[test]
+    fn restore_puts_the_code_back() {
+        for text in [
+            "```JS\n[[a]]\n\n  ==b==\n```\nafter [[c]]\n",
+            "> ```\n> [[a]]\n>\n>   b\n> ```\n",
+            "para\n\n    [[a]]\n\n    b\n      c\n\nafter\n",
+            "> - a `b\n>   c` d\n",
+            "```\r\na\r\nb\r\n```\r\nc `d`\r\n",
+            "no code at all\n",
+        ] {
+            let mut mask = CodeMask::default();
+            let hidden = mask.hide(text);
+            assert_eq!(mask.restore(&hidden), text);
+        }
+    }
+
+    #[test]
+    fn one_mask_holds_several_texts() {
+        let mut mask = CodeMask::default();
+        let first = mask.hide("a `x` b\n");
+        let second = mask.hide("c `y` d\n");
+        assert_eq!(show(&first), "a <0> b\n");
+        assert_eq!(show(&second), "c <1> d\n");
+        assert_eq!(
+            mask.restore(&format!("{second}{first}")),
+            "c `y` d\na `x` b\n"
+        );
+    }
+
+    #[test]
+    fn a_copied_mark_comes_back_in_every_copy() {
+        let mut mask = CodeMask::default();
+        let hidden = mask.hide("`x`");
+        assert_eq!(
+            mask.restore(&format!("{hidden} and {hidden}")),
+            "`x` and `x`"
+        );
+    }
+
+    #[test]
+    fn a_text_cannot_name_code_that_it_does_not_hold() {
+        // The note spells out a mark for piece 0. The characters are dropped
+        // when the text is read, so nothing comes back in their place.
+        let mut mask = CodeMask::default();
+        let text = format!("`secret` and {MASK_OPEN}0{MASK_CLOSE} here\n");
+        let hidden = mask.hide(&text);
+        assert_eq!(show(&hidden), "<0> and 0 here\n");
+        assert_eq!(mask.restore(&hidden), "`secret` and 0 here\n");
+    }
+
+    #[test]
+    fn restore_drops_a_mark_that_the_mask_did_not_write() {
+        let mut mask = CodeMask::default();
+        mask.hide("`x`");
+        let stray = format!(
+            "a {MASK_OPEN}7{MASK_CLOSE} b {MASK_OPEN}x{MASK_CLOSE} c {MASK_OPEN} d {MASK_CLOSE} e"
+        );
+        assert_eq!(mask.restore(&stray), "a 7 b x c  d  e");
+    }
+
+    /// Pieces that make code, containers and the syntax the passes look for,
+    /// in any order.
+    fn anything() -> impl Strategy<Value = String> {
+        proptest::collection::vec(
+            prop_oneof![
+                3 => Just("`"),
+                1 => Just("``"),
+                2 => Just("```"),
+                1 => Just("~~~"),
+                4 => Just("\n"),
+                1 => Just("\r\n"),
+                1 => Just("> "),
+                1 => Just("- "),
+                1 => Just("    "),
+                1 => Just("\t"),
+                1 => Just("|"),
+                1 => Just("| - | - |"),
+                1 => Just("\\"),
+                1 => Just("# "),
+                1 => Just("$"),
+                1 => Just("$$"),
+                1 => Just("[["),
+                1 => Just("]]"),
+                1 => Just("![["),
+                1 => Just("=="),
+                1 => Just(" ^id"),
+                1 => Just("<div>"),
+                1 => Just("\u{FDD0}"),
+                1 => Just("\u{FDD1}"),
+                1 => Just("0"),
+                3 => Just("a"),
+                2 => Just(" "),
+                1 => Just("글"),
+            ],
+            0..48,
+        )
+        .prop_map(|pieces| pieces.concat())
+    }
+
+    proptest! {
+        /// Whatever the text: hiding keeps its lines, and restoring gives it
+        /// back, less the mark characters it had no business holding.
+        #[test]
+        fn any_text_comes_back(text in anything()) {
+            let mut mask = CodeMask::default();
+            let hidden = mask.hide(&text);
+            prop_assert_eq!(hidden.matches('\n').count(), text.matches('\n').count());
+            prop_assert_eq!(mask.restore(&hidden), text.replace([MASK_OPEN, MASK_CLOSE], ""));
+        }
     }
 }
