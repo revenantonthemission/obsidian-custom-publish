@@ -61,6 +61,64 @@ drift:
 crossunit:
     cd {{site_dir}} && node scripts/crossunit/link-sweep.mjs && npx playwright test --config playwright.crossunit.config.ts
 
+# ── Verification ────────────────────────────────────────────────────────────
+# One definition of "verified" for people, agents and CI: the GitHub Actions
+# workflow (.github/workflows/verify.yml) calls these recipes and nothing else.
+# What each one judges and where it runs: docs/ops/verification.md
+#
+# They build from the fixture vault only and never read the real one. They do
+# overwrite generated output: content/, the copied JSON under site/public/ and
+# site/dist/. They live here, not in site/package.json, because that file is an
+# accessibility-review subject (see `crossunit` above).
+
+# Fail when the running Node is not the version pinned in .node-version.
+verify-node *flags:
+    node ops/verify/check-node-version.mjs {{flags}}
+
+# .generated/ goes too: the font materializer fails closed on output that
+# another version of itself wrote.
+#
+# Clean install of the site dependencies, as a fresh clone needs.
+verify-install:
+    cd {{site_dir}} && rm -rf .generated && npm ci
+
+# Runs on Linux and macOS.
+#
+# Rust tests, fixture preprocess, unit and property tests, site build (no browser).
+verify-fast: (verify-node "--overridable")
+    node --test ops/verify/check-node-version.test.mjs
+    cargo build --release --locked --manifest-path preprocessor/Cargo.toml
+    cargo test --release --locked --manifest-path preprocessor/Cargo.toml
+    ./preprocessor/target/release/obsidian-press ./fixtures/vault/Notes {{content}} --pages ./fixtures/vault/Pages
+    cp {{content}}/search-index.json {{content}}/graph.json {{content}}/previews.json {{content}}/nav-tree.json {{site_dir}}/public/
+    node {{site_dir}}/scripts/sync-public-assets.mjs {{content}}/assets {{site_dir}}/public/assets
+    cd {{site_dir}} && npm run test:unit
+    cd {{site_dir}} && npm run test:pbt
+    cd {{site_dir}} && npx astro build
+
+# Linux compares file names byte for byte, so there this also catches NFC/NFD
+# mismatches that macOS hides. Needs an existing site build.
+#
+# Content check: every internal link in the build resolves to an emitted file.
+verify-content:
+    cd {{site_dir}} && node scripts/crossunit/link-sweep.mjs
+
+# verify-fast, the content check, the cross-unit no-JS smoke and the end-to-end
+# suite. macOS only: the end-to-end harness does not start on Linux. Extra
+# flags go to Playwright, for example: just verify --trace off
+#
+# Everything a merge is judged on (macOS; needs Playwright browsers).
+verify *playwright_flags: (verify-node "--strict") verify-fast verify-content
+    cd {{site_dir}} && npx playwright test --config playwright.crossunit.config.ts {{playwright_flags}}
+    cd {{site_dir}} && npm run test:e2e -- {{playwright_flags}}
+
+# Not part of `verify`: it failed on every hosted-runner attempt (2026-12-22),
+# so it is judged on the Mac. About 1,350 checks and 20 minutes.
+#
+# HIG browser suite, judged on the Mac.
+verify-hig *playwright_flags:
+    cd {{site_dir}} && npx playwright test --config playwright.hig.config.ts {{playwright_flags}}
+
 d2-watch file:
     d2 --watch {{file}}
 

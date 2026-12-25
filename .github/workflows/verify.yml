@@ -1,0 +1,93 @@
+name: verify
+
+# The merge verdict for `develop` and `main`.
+# What each job judges, why there are two operating systems, and how to read a
+# failure: docs/ops/verification.md
+#
+# Keep these true when editing this file:
+#   - The token is read-only and no job reads a secret. Pull request code runs
+#     here, including code from forks, so nothing in this file may be worth
+#     stealing.
+#   - `pull_request`, never `pull_request_target`.
+#   - Actions are pinned to a full commit hash, with the release in a comment.
+#   - No path filters: a check that is skipped can never be a required check.
+#   - The jobs call `just` recipes. The recipes are the definition of
+#     "verified"; this file only prepares a runner for them.
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  ASTRO_TELEMETRY_DISABLED: '1'
+  # mmdc renders with the runner's Chrome; never download another browser.
+  PUPPETEER_SKIP_DOWNLOAD: 'true'
+  # The Mac installs the latest release; raise this when the Mac's moves.
+  MERMAID_CLI_VERSION: '12.2.0'
+
+jobs:
+  verify-linux:
+    # Rust tests, unit and property tests, the site build and the content
+    # check. Linux compares file names byte for byte, so the link sweep here
+    # sees NFC/NFD mismatches that macOS hides.
+    name: verify-linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install just, d2, typst, mmdc
+        run: bash ops/verify/install-runner-tools.sh
+
+      - name: Install site dependencies
+        run: just verify-install
+
+      - name: Rust tests, unit and property tests, site build
+        run: just verify-fast
+
+      - name: Content check
+        run: just verify-content
+
+  verify-macos:
+    # The full verdict. The end-to-end suite starts only on macOS, and its
+    # accessibility-review record is bound to the exact Node in .node-version.
+    name: verify-macos
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - name: Install just, d2, typst, mmdc
+        run: bash ops/verify/install-runner-tools.sh
+
+      - name: Install site dependencies
+        run: just verify-install
+
+      - name: Install Playwright browsers
+        run: cd site && npx playwright install
+
+      - name: Full verification
+        run: just verify --trace off
