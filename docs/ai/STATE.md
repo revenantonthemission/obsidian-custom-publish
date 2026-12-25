@@ -27,7 +27,7 @@
 | --- | --- | --- | --- |
 | 1 | 검증 명령과 Actions 판정 | 새 클론에서 통과, 고의 결함에서 실패, 같은 커밋 5회 연속 통과와 걸린 시간 기록, 다른 Node에서는 이유를 적고 즉시 실패, 워크플로는 읽기 전용이고 비밀을 읽지 않음 | 통과(2026-12-25). "5회 연속 통과"는 테스트 판정으로 채웠고, 러너 취소 때문에 다시 실행이 두 번 있었음. 기록은 [verification.md](../ops/verification.md)의 "실측 기록" |
 | 2 | 외부 감시 | `/build.json`, 사이트 밖에서 도는 프로브, 발행 하트비트. 서버를 내리면 10분 안에, 발행이 멈추면 26시간 안에 알림 | 저장소 쪽은 `develop`에 병합됨(2026-12-26). `/build.json`은 병합 뒤 첫 야간 발행부터 열림. 계정 설정(프로브, 하트비트, 알림 규칙)과 경보 훈련은 소유자. [monitoring.md](../ops/monitoring.md) |
-| 3 | 작업 지침 커밋 | 어떤 AI 도구로 일해도 같은 지침을 읽음: `AGENTS.md`와 `harness/`가 `main`에 있고, 도구 전용 파일은 불러오는 한 줄뿐이며 검사(`just verify-harness`)가 지킴. 홈 경로나 토큰 모양의 문자열이 없음 | PR 진행 중. 병합 뒤 `main`에 올라가면 닫힘. 도구마다 "붙었는지 확인하기"는 처음 쓸 때 ([harness/adapters/README.md](../../harness/adapters/README.md)) |
+| 3 | 작업 지침 커밋 | 어떤 AI 도구로 일해도 같은 지침을 읽음: `AGENTS.md`와 `harness/`가 `main`에 있고, 도구 전용 파일은 불러오는 한 줄뿐이며 검사(`just verify-harness`)가 지킴. 홈 경로나 토큰 모양의 문자열이 없음 | `develop`에 병합됨(2026-12-26). `main`에 올라가면 닫힘. 도구마다 "붙었는지 확인하기"는 처음 쓸 때 ([harness/adapters/README.md](../../harness/adapters/README.md)) |
 | 4 | 브랜치 규칙과 보호 경로 검사 | `develop`·`main`에 PR 필수, 판정 검사 필수, 강제 푸시 차단. 직접 푸시가 거부됨 | 시작 전. 1번이 안정된 뒤 |
 | 5 | 운영 빌드 대상을 `main`으로 | `develop`을 `main`에 올린 뒤 야간 발행이 `main`을 빌드. `/build.json`의 커밋이 `main`과 같음 | 시작 전. 설정 변경은 소유자 |
 
@@ -64,7 +64,7 @@
 ## 다음 할 일
 
 1. 관문 2: 병합 뒤 첫 야간 발행에서 `/build.json`이 열리는지 봅니다. 소유자가 [monitoring.md](../ops/monitoring.md)의 "소유자가 설정할 것"을 마치면 경보 훈련을 하고 결과를 `docs/ops/drills/`에 남깁니다. 감시자의 예약 실행은 워크플로가 `main`에 올라간 뒤에 시작됩니다.
-2. 관문 3: 작업 지침이 병합되면, 쓰는 AI 도구마다 [harness/adapters/README.md](../../harness/adapters/README.md)의 "붙었는지 확인하기"를 한 번 하고 그 표에 날짜를 적습니다.
+2. 관문 3: 작업 지침이 `develop`에 병합됐습니다. 쓰는 AI 도구마다 [harness/adapters/README.md](../../harness/adapters/README.md)의 "붙었는지 확인하기"를 한 번 하고 그 표에 날짜를 적습니다.
 3. 결정 기록 폴더(`docs/decisions/`)를 만들고 이미 내린 결정을 옮겨 적습니다.
 4. 관문 4를 켜기 전에 정합니다: macOS 러너가 배정되지 않아 `verify-macos`가 취소됐을 때의 병합 절차. 하루에 9번 가운데 3번 있었습니다. 배경과 고를 수 있는 길은 [verification.md](../ops/verification.md)의 "실측 기록"과 "아직 판정에 들어가지 않은 것"에 있습니다.
 5. 옵시디언 문법: 숨긴 글의 새 규칙이 실제 글을 자르는지 봅니다. 발행하는 Mac에서 새 전처리기를 실제 볼트에 날짜 쓰기 없이 임시 폴더로 돌려(`obsidian-press <글 폴더> <임시 폴더> --pages <페이지 폴더>`) `hid the rest of the note` 경고를 세고, 경고가 난 노트의 주석을 고칩니다. 볼트는 읽기만 합니다. 경고의 수만 남기고 노트 이름과 내용은 저장소에 적지 않습니다.
