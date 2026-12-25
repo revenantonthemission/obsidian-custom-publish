@@ -141,13 +141,18 @@ export async function runChecks({
   ];
 
   const postPath = await discoverPostPath(fetchImpl, localOrigin);
+  const retry = { retries, retryDelayMs, sleepImpl };
 
   for (const origin of origins) {
-    const h1 = await checkStatus(fetchImpl, `${origin.base}/`, 200);
+    // A failure here reverts the latest merge, so a brief network blip must
+    // not count as one. An origin whose front page stays down has used its
+    // retries: the later checks then try once, which keeps the run short.
+    const h1 = await checkStatus(fetchImpl, `${origin.base}/`, 200, retry);
+    const rest = h1.ok ? retry : { ...retry, retries: 0 };
     results.push({ check: 'H1', origin: origin.name, ...h1 });
 
     if (postPath) {
-      const h2 = await checkStatus(fetchImpl, `${origin.base}${postPath}`, 200);
+      const h2 = await checkStatus(fetchImpl, `${origin.base}${postPath}`, 200, rest);
       results.push({ check: 'H2', origin: origin.name, path: postPath, ...h2 });
     } else {
       results.push({
@@ -160,11 +165,7 @@ export async function runChecks({
       });
     }
 
-    const h3 = await checkLegacyRedirect(fetchImpl, origin.base, {
-      retries,
-      retryDelayMs,
-      sleepImpl,
-    });
+    const h3 = await checkLegacyRedirect(fetchImpl, origin.base, rest);
     results.push({ check: 'H3', origin: origin.name, ...h3 });
   }
 
