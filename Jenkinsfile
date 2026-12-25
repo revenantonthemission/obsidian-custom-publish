@@ -112,6 +112,12 @@ pipeline {
                 expression { params.RUN_DEPLOY }
             }
             steps {
+                // Record which commit this build is and when it was built, in
+                // site/dist/build.json (served at /build.json). A watcher outside
+                // this machine reads it to tell a fresh publish from a stale one
+                // (docs/ops/monitoring.md). A build that cannot say what it is
+                // does not get published.
+                sh 'node site/scripts/write-build-info.mjs site/dist'
                 // Local publish: the launchd service (dev.rvnnt.blog) serves WEB_ROOT,
                 // so a synced tree is live immediately — no invalidation step.
                 // U3 (NFR5.25): the pages first, then the redirect table, from the
