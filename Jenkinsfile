@@ -29,6 +29,10 @@ pipeline {
         // browser here is something a fresh checkout can actually rely on.
         PUPPETEER_EXECUTABLE_PATH = "${env.PUPPETEER_EXECUTABLE_PATH ?: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'}"
         CARGO_HOME    = "${WORKSPACE}/.cargo"
+        // The publish heartbeat address is a secret. It lives in a file only
+        // this account can read, never in this repository or in Jenkins'
+        // settings (docs/ops/monitoring.md).
+        PUBLISH_HEARTBEAT_URL_FILE = "${env.PUBLISH_HEARTBEAT_URL_FILE ?: env.HOME + '/.config/obsidian-blog/publish-heartbeat.url'}"
     }
 
     stages {
@@ -125,6 +129,10 @@ pipeline {
                 sh 'bash site/scripts/publish-dist.sh site/dist "${WEB_ROOT}"'
                 // F-7: H1/H2/H3 on both origins; failure maps to T1/T2 and recovers.
                 sh 'node site/scripts/post-deploy-check.mjs'
+                // Tell the outside heartbeat that a publish passed its checks, so
+                // that a day without one raises an alarm. Does nothing until the
+                // owner creates the address file, and never fails the build.
+                sh 'HEARTBEAT_URL_FILE="${PUBLISH_HEARTBEAT_URL_FILE}" bash ops/watch/ping-heartbeat.sh ok || true'
             }
         }
     }

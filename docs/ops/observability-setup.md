@@ -1,5 +1,7 @@
 # 운영 관측·비용 설정 (F-4, F-5)
 
+> Mac 밖에서 보는 감시(프로브, 하트비트, `/build.json`)와 "데이터 없음 = 경보" 규칙은 [monitoring.md](monitoring.md)에 있습니다.
+
 이 문서는 `261115-personal-website`의 Observability 산출물(`dashboards.md`, `alarms.md`, `cost-analysis.md`)을 실제 서비스에 연결하기 위한 설정안입니다. **계정 생성·API 키 발급·웹훅 등록은 유지관리자 작업**이며, 자격 증명은 저장소에 커밋하지 않습니다.
 
 최신 공식 문서를 기준으로 수정했습니다(2026-11-21 확인):

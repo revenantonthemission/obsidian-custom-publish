@@ -88,7 +88,7 @@ verify-install:
 #
 # Rust tests, fixture preprocess, unit and property tests, site build (no browser).
 verify-fast: (verify-node "--overridable")
-    node --test ops/verify/check-node-version.test.mjs
+    node --test ops/verify/check-node-version.test.mjs ops/watch/check-published-build.test.mjs ops/watch/ping-heartbeat.test.mjs
     cargo build --release --locked --manifest-path preprocessor/Cargo.toml
     cargo test --release --locked --manifest-path preprocessor/Cargo.toml
     ./preprocessor/target/release/obsidian-press ./fixtures/vault/Notes {{content}} --pages ./fixtures/vault/Pages
