@@ -127,7 +127,7 @@ Grafana 공식 절차(`Configure Slack for Alerting`, `Configure Grafana-managed
 1. Grafana Cloud 계정 생성 → API 키/username/tenant ID 확인.
 2. Slack Incoming Webhook 생성 → `SLACK_WEBHOOK_URL`.
 3. Alloy 설치 후 위 설정 배치, launchd 등록, 로그·지표 전송 확인.
-4. 대시보드 import(`dashboards.md` §3), 알림 규칙 등록(아래 표), 테스트 알림 1회. **Query A가 비어 있으면 `DatasourceError`가 발화**하므로 아래 쿼리를 그대로 넣고 No data는 OK로 둡니다.
+4. 대시보드 import(`dashboards.md` §3), 알림 규칙 등록(아래 표), 테스트 알림 1회. **Query A가 비어 있으면 `DatasourceError`가 발화**하므로 아래 쿼리를 그대로 넣고 No data는 OK(Normal)로 둡니다. **`up` 규칙만 Alerting으로 둡니다**(표 아래 설명).
 
 **H1–H3 알림 규칙(체크 기록 전송 적용 후)**
 
@@ -139,6 +139,7 @@ Grafana 공식 절차(`Configure Slack for Alerting`, `Configure Grafana-managed
 | A7 S6 30일 준수율 | Loki | `sum(count_over_time({job="obsidian-blog-checks", check="H1", status="fail"} [30d])) / sum(count_over_time({job="obsidian-blog-checks", check="H1"} [30d]))` | `WHEN last() OF A IS ABOVE 0.001` | P2 |
 | Alloy 자체 감시 | Prometheus | `up` | `WHEN last() OF A IS BELOW 1` | P2 |
 
+- `up`은 Mac의 Alloy가 직접 보내는 값이라, Mac이나 Alloy가 꺼지면 0이 되지 않고 사라집니다. 이 규칙의 **Configure no data and error handling → Alert state if no data or all values are null**을 **Alerting**으로 두어야 Mac이 꺼졌을 때 알림이 옵니다. 다른 규칙은 Alloy를 다시 시작하면 다음 배포까지 값이 비므로 Normal이 맞습니다.
 - A7은 확인 횟수 기준 실패 비율입니다. 시간 기준 상한(오류 예산 소진율)은 `just slo-report`가 계산합니다.
 - Jenkins 빌드 실패(A4)는 빌드 #43–#45처럼 Install 단계에서 끝나면 post-deploy-check가 돌지 않아 위 규칙으로 잡히지 않습니다. A4는 Jenkins 로그 기반 규칙으로 따로 둡니다.
 5. 플랜·보존 기간 결정(아래 F-5) 후 첫 청구월에 비용 기준선 기록.
