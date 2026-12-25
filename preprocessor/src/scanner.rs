@@ -4,6 +4,7 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
@@ -258,19 +259,28 @@ struct NoteOrigin {
 }
 
 /// Read and parse one note.
+///
+/// The title and the text are composed to NFC here, in memory only, because
+/// every later lookup (wikilinks, embeds, `hub_parent`, slugs) compares bytes.
+/// Obsidian writes link targets in NFC, but a file restored through iCloud can
+/// come back with a decomposed (NFD) name, which looks the same and matches
+/// nothing.
 fn read_note(
     path: &Path,
     origin: &NoteOrigin,
     git_dates: &HashMap<PathBuf, String>,
 ) -> Result<ScannedNote> {
-    let content = std::fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
+    let content: String = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?
+        .nfc()
+        .collect();
 
-    let filename = path
+    let filename: String = path
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
-        .to_string();
+        .nfc()
+        .collect();
 
     let slug = slugify(&filename);
     let (frontmatter, body) = parse_frontmatter(&content);
