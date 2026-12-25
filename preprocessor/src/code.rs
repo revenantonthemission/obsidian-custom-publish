@@ -91,14 +91,21 @@ pub struct CodeMap {
     pub loose_only: Vec<Range<usize>>,
 }
 
-/// Find the code in `text`, which is a note body or a part of one (no
-/// frontmatter).
-pub fn code_map(text: &str) -> CodeMap {
+/// The extensions every reading of a note body in the preprocessor runs
+/// with (see the top of this file), so that all of them see the same blocks.
+pub(crate) fn parser_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_MATH);
     options.insert(Options::ENABLE_WIKILINKS);
+    options
+}
+
+/// Find the code in `text`, which is a note body or a part of one (no
+/// frontmatter).
+pub fn code_map(text: &str) -> CodeMap {
+    let options = parser_options();
 
     let mut map = CodeMap::default();
     let mut open_block: Option<CodeBlock> = None;
@@ -163,7 +170,7 @@ pub fn code_map(text: &str) -> CodeMap {
 /// position in one is the same position in the other. Nothing else changes
 /// for the parser: white space after an opening fence was never part of its
 /// words, and inside a block the line is code either way.
-fn fence_tabs_as_spaces(text: &str) -> Cow<'_, str> {
+pub(crate) fn fence_tabs_as_spaces(text: &str) -> Cow<'_, str> {
     if !text.contains('\t') {
         return Cow::Borrowed(text);
     }

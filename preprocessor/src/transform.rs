@@ -245,7 +245,8 @@ pub fn transform_note(
     images.extend(markdown_images);
     images.sort();
     images.dedup();
-    let content = convert_wikilinks(&content, index, kinds, &mask);
+    let content = convert_wikilinks(&content, index, post_idx, kinds, &mask);
+    let content = convert_markdown_links(&content, index, post_idx, kinds, &mask);
     let content = if is_hub {
         crate::hub_dates::augment_hub_child_links(&content, index)
     } else {
@@ -607,40 +608,77 @@ fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask)
                 let name_shown = caps[1].trim();
                 let name = mask.restore(name_shown);
                 let name = name.as_str();
+                let target = index.resolve_name(name);
                 let block_id = caps.get(2).map(|m| m.as_str());
                 let heading_shown = caps.get(3).map(|m| m.as_str().trim());
 
                 if let Some(block_id) = block_id {
                     // Block transclusion: inline the specific paragraph
-                    if let Some(blocks) = index.block_map.get(name)
+                    if let Some(target_idx) = target
+                        && let Some(blocks) = index.block_map.get(&index.posts[target_idx].title)
                         && let Some(text) = blocks.get(block_id)
                     {
-                        return mask.hide(text);
+                        return links_from(&mask.hide(text), index, target_idx);
                     }
                     format!("{name_shown}#^{block_id}")
                 } else if let Some(heading_shown) = heading_shown {
                     // Heading transclusion: inline content under a specific heading
                     let heading = mask.restore(heading_shown);
-                    if let Some(&target_idx) = index.name_map.get(name) {
+                    if let Some(target_idx) = target {
                         let target_content = &index.posts[target_idx].raw_content;
                         let body = mask.hide(&strip_frontmatter(target_content));
-                        heading_section(&body, &heading, mask).unwrap_or_else(|| {
-                            eprintln!("warning: heading '{heading}' not found in '{name}'");
-                            format!("{name_shown}#{heading_shown}")
-                        })
+                        match heading_section(&body, &heading, mask) {
+                            Some(section) => links_from(&section, index, target_idx),
+                            None => {
+                                eprintln!("warning: heading '{heading}' not found in '{name}'");
+                                format!("{name_shown}#{heading_shown}")
+                            }
+                        }
                     } else {
                         format!("{name_shown}#{heading_shown}")
                     }
-                } else if let Some(&target_idx) = index.name_map.get(name) {
+                } else if let Some(target_idx) = target {
                     // Full-note transclusion
                     let target_content = &index.posts[target_idx].raw_content;
-                    mask.hide(&strip_frontmatter(target_content))
+                    let body = mask.hide(&strip_frontmatter(target_content));
+                    links_from(&body, index, target_idx)
                 } else {
                     name_shown.to_string()
                 }
             })
             .to_string()
     })
+}
+
+/// Text of the note `from`, about to stand in another note, with the links
+/// that name a place "in this note" naming the note itself.
+///
+/// `[[#Heading]]` and `[text](#Heading)` mean a heading of the note they are
+/// written in. Brought into another note they would mean a heading of that
+/// note, so they are spelled out first: `[[Note#Heading]]` and
+/// `[text](<Note.md#Heading>)`. `text` has its code taken out, so a link
+/// written inside code is not touched.
+fn links_from(text: &str, index: &VaultIndex, from: usize) -> String {
+    let title = &index.posts[from].title;
+    let mut result = String::with_capacity(text.len());
+    let mut at = 0;
+    // A name that cannot stand between `<` and `>` keeps its Markdown links
+    // as they are. Obsidian allows no such name.
+    let wrappable = !title.contains(['<', '>', '\n']);
+    for link in crate::links::inline_links(text) {
+        // The destination and nothing else stands between `](` and `)`: no
+        // title, no `<` `>`, no escape. Any other spelling is left as it is.
+        let written = link.text.end + 2..link.range.end - 1;
+        let plain = text[written.clone()].trim() == link.dest;
+        if !wrappable || !plain || link.dest.len() < 2 || !link.dest.starts_with('#') {
+            continue;
+        }
+        result.push_str(&text[at..written.start]);
+        result.push_str(&format!("<{title}.md{}>", link.dest));
+        at = written.end;
+    }
+    result.push_str(&text[at..]);
+    result.replace("[[#", &format!("[[{title}#"))
 }
 
 /// Extract the section under a heading: everything from the heading line (inclusive)
@@ -697,9 +735,13 @@ fn heading_section(content: &str, heading: &str, mask: &CodeMask) -> Option<Stri
 ///   longer exist on `/`; the alias, if any, is the link text (BR3.2);
 /// - site page → plain text, alias or target name, with no anchor (BR3.3);
 /// - unresolved → plain text, as before.
+///
+/// Which note a target names is `VaultIndex::resolve_name`. A link without a
+/// target (`[[#Heading]]`, `[[#^block]]`) names a place in the note `own`.
 fn convert_wikilinks(
     content: &str,
     index: &VaultIndex,
+    own: usize,
     kinds: Option<&[EntryKind]>,
     mask: &CodeMask,
 ) -> String {
@@ -713,13 +755,25 @@ fn convert_wikilinks(
                 let target_shown = caps[1].trim();
                 let target_name = mask.restore(target_shown);
                 let target_name = target_name.as_str();
-                let heading_raw = caps.get(2).map(|m| mask.restore(m.as_str().trim()));
+                let heading_shown = caps.get(2).map(|m| m.as_str().trim());
+                let heading_raw = heading_shown.map(|heading| mask.restore(heading));
                 let heading_raw = heading_raw.as_deref();
                 let alias_shown = caps.get(3).map(|m| m.as_str().trim());
                 let alias = alias_shown.map(|alias| mask.restore(alias));
                 let alias = alias.as_deref();
 
-                let Some(&target_idx) = index.name_map.get(target_name) else {
+                if target_name.is_empty() {
+                    // `[[#Heading]]`: a place in this note. `[[]]` and
+                    // `[[|alias]]` name nothing and stay as written.
+                    let (Some(heading_raw), Some(heading_shown)) = (heading_raw, heading_shown)
+                    else {
+                        return caps[0].to_string();
+                    };
+                    return own_link(index, own, heading_raw, alias)
+                        .unwrap_or_else(|| alias_shown.unwrap_or(heading_shown).to_string());
+                }
+
+                let Some(target_idx) = index.resolve_name(target_name) else {
                     return alias_shown.unwrap_or(target_shown).to_string();
                 };
                 match kind_of(target_idx) {
@@ -739,6 +793,66 @@ fn convert_wikilinks(
     })
 }
 
+/// The place in a note that the part of a link after `#` names.
+struct Place {
+    /// `#slug` or `#^block`, ready to stand in `href`. `None` when the link
+    /// names no place, or a heading that the note does not have.
+    fragment: Option<String>,
+    /// The headings the link names, outermost first, when the last of them is
+    /// a heading of the note. Empty otherwise.
+    headings: Vec<String>,
+}
+
+/// Find the place that `written`, the part of a link after `#`, names in the
+/// note `note`.
+///
+/// `^id` names a block and is not checked against the note. Anything else
+/// names a heading. Obsidian lets a link walk down the outline,
+/// `Note#Chapter#Section`; the place is the last heading named. A heading
+/// that the note does not have gives no fragment, and a warning when `warn`.
+fn place_in(index: &VaultIndex, note: usize, written: Option<&str>, warn: bool) -> Place {
+    let nowhere = Place {
+        fragment: None,
+        headings: Vec::new(),
+    };
+    let Some(written) = written else {
+        return nowhere;
+    };
+    if written.starts_with('^') {
+        // A block reference: no slugification needed. It goes into `href`,
+        // so it is escaped like any other text written into a tag.
+        return Place {
+            fragment: Some(format!("#{}", html_escape(written))),
+            headings: Vec::new(),
+        };
+    }
+    let headings: Vec<String> = written
+        .split('#')
+        .map(str::trim)
+        .filter(|heading| !heading.is_empty())
+        .map(str::to_string)
+        .collect();
+    let Some(last) = headings.last() else {
+        return nowhere;
+    };
+    let title = &index.posts[note].title;
+    let slug = crate::scanner::slugify_heading(last);
+    let valid = index
+        .heading_map
+        .get(title)
+        .is_some_and(|known| known.contains(&slug));
+    if !valid {
+        if warn {
+            eprintln!("warning: heading '{written}' not found in '{title}'");
+        }
+        return nowhere;
+    }
+    Place {
+        fragment: Some(format!("#{slug}")),
+        headings,
+    }
+}
+
 /// Anchor to a post, with a validated heading fragment or a block fragment.
 fn post_link(
     index: &VaultIndex,
@@ -748,40 +862,123 @@ fn post_link(
     alias: Option<&str>,
 ) -> String {
     let slug = &index.posts[target_idx].slug;
-
-    // Determine fragment: block reference (^id) or heading reference
-    let (fragment, is_block_ref) = match heading_raw {
-        // Block reference: no slugification needed. It goes into `href`,
-        // so it is escaped like any other text written into a tag.
-        Some(h) if h.starts_with('^') => (Some(format!("#{}", html_escape(h))), true),
-        Some(h) => {
-            // Heading reference — slugify and validate
-            let h_slug = crate::scanner::slugify_heading(h);
-            let valid = index
-                .heading_map
-                .get(target_name)
-                .is_some_and(|headings| headings.contains(&h_slug));
-            if !valid {
-                eprintln!("warning: heading '{h}' not found in '{target_name}'");
-            }
-            (valid.then(|| format!("#{h_slug}")), false)
-        }
-        None => (None, false),
-    };
-
-    let href = match &fragment {
-        Some(frag) => format!("/posts/{slug}{frag}"),
-        None => format!("/posts/{slug}"),
-    };
-    let display = match (alias, heading_raw, is_block_ref) {
-        (Some(a), _, _) => html_escape(a),
-        (None, Some(h), false) if fragment.is_some() => {
-            format!("{} &gt; {}", html_escape(target_name), html_escape(h))
-        }
+    let place = place_in(index, target_idx, heading_raw, true);
+    let href = format!("/posts/{slug}{}", place.fragment.as_deref().unwrap_or(""));
+    let display = match alias {
+        Some(alias) => html_escape(alias),
         // Block ref or invalid heading: show the note name only.
-        (None, Some(_), _) | (None, None, _) => html_escape(target_name),
+        None => std::iter::once(target_name)
+            .chain(place.headings.iter().map(String::as_str))
+            .map(html_escape)
+            .collect::<Vec<_>>()
+            .join(" &gt; "),
     };
     format!(r#"<a href="{href}">{display}</a>"#)
+}
+
+/// Anchor to a place in the note itself, `[[#Heading]]` or `[[#^block]]`.
+/// `None` when the note has no such heading: the caller leaves plain text,
+/// as for a link to a note that is not there.
+fn own_link(index: &VaultIndex, own: usize, written: &str, alias: Option<&str>) -> Option<String> {
+    let place = place_in(index, own, Some(written), true);
+    let href = place.fragment?;
+    let display = match alias {
+        Some(alias) => html_escape(alias),
+        None if place.headings.is_empty() => html_escape(written),
+        None => place
+            .headings
+            .iter()
+            .map(|heading| html_escape(heading))
+            .collect::<Vec<_>>()
+            .join(" &gt; "),
+    };
+    Some(format!(r#"<a href="{href}">{display}</a>"#))
+}
+
+/// Rewrite the Markdown links that name a note, `[text](Note.md)`, the way
+/// `convert_wikilinks` rewrites `[[Note]]`:
+/// - post → `<a href="/posts/<slug>#fragment">text</a>`;
+/// - retired homepage note → `<a href="/">text</a>`;
+/// - site page → the text alone;
+/// - a `.md` path that names no published note → the text alone. Such an
+///   address can lead nowhere on the site, and it would show the file name
+///   of a note that is not published.
+///
+/// A destination with no extension is a note only if a note has that name;
+/// otherwise the link is left as written, and so is every destination that
+/// leaves the vault (`links::local`). A link to a heading of the note itself,
+/// `[text](#Heading)`, gets the address the site gives that heading.
+///
+/// The link text stays Markdown: it is copied between the tags as written,
+/// and the site's renderer reads it there as it would inside the brackets.
+/// The anchor is an HTML tag, like the one a wikilink becomes, so the passes
+/// and the pages that look for links to posts find both kinds.
+fn convert_markdown_links(
+    content: &str,
+    index: &VaultIndex,
+    own: usize,
+    kinds: Option<&[EntryKind]>,
+    mask: &CodeMask,
+) -> String {
+    use crate::links::Local;
+
+    let kind_of = |idx: usize| kinds.map_or(EntryKind::Post, |k| k[idx]);
+    let mut result = String::with_capacity(content.len());
+    let mut at = 0;
+    for link in crate::links::inline_links(content) {
+        if link.range.start < at {
+            continue;
+        }
+        let text = &content[link.text.clone()];
+        // The destination and the title are looked up and written into a
+        // tag, so they are taken as written.
+        let dest = mask.restore(&link.dest);
+        let title = mask.restore(&link.title);
+        let anchor = |href: &str| {
+            let title = match title.as_str() {
+                "" => String::new(),
+                title => format!(r#" title="{}""#, html_escape(title)),
+            };
+            format!(r#"<a href="{href}"{title}>{text}</a>"#)
+        };
+
+        let replacement = match crate::links::local(&dest) {
+            None => None,
+            Some(Local::Here(fragment)) => {
+                // A block (`#^id`) already has its address. A heading has
+                // the address the site makes from it; anything else is left.
+                let place = place_in(index, own, Some(&fragment), false);
+                place
+                    .fragment
+                    .filter(|href| !fragment.starts_with('^') && *href != dest)
+                    .map(|href| anchor(&href))
+            }
+            Some(Local::File { path, fragment }) => match index.resolve_name(&path) {
+                Some(target) => Some(match kind_of(target) {
+                    EntryKind::SitePage => text.to_string(),
+                    EntryKind::RetiredHomepage => anchor("/"),
+                    EntryKind::Post => {
+                        let place = place_in(index, target, fragment.as_deref(), true);
+                        let slug = &index.posts[target].slug;
+                        anchor(&format!(
+                            "/posts/{slug}{}",
+                            place.fragment.as_deref().unwrap_or("")
+                        ))
+                    }
+                }),
+                None if path.to_lowercase().ends_with(".md") => Some(text.to_string()),
+                None => None,
+            },
+        };
+        let Some(replacement) = replacement else {
+            continue;
+        };
+        result.push_str(&content[at..link.range.start]);
+        result.push_str(&replacement);
+        at = link.range.end;
+    }
+    result.push_str(&content[at..]);
+    result
 }
 
 /// Convert Obsidian callout syntax to HTML divs.
@@ -1350,6 +1547,7 @@ mod tests {
         let content = convert_wikilinks(
             &format!("[[Target|{mark}]] and [[Target#^{mark}]]"),
             &index,
+            0,
             None,
             &mask,
         );
@@ -1365,8 +1563,277 @@ mod tests {
     fn test_a_link_that_is_not_made_leaves_its_text_where_it_stood() {
         let (mask, mark) = hidden_code();
         let index = index_with_target();
-        let content = convert_wikilinks(&format!("[[Missing|see {mark}]]"), &index, None, &mask);
+        let content = convert_wikilinks(&format!("[[Missing|see {mark}]]"), &index, 0, None, &mask);
         assert_eq!(content, format!("see {mark}"));
+    }
+
+    // Which note a link names, and which place in it.
+
+    /// Two posts. `Target Note` (index 0) lies in the folder `Sub` and has
+    /// the headings `Section One` and `Sub Section`; `Own` (index 1) has the
+    /// heading `Local Heading`.
+    fn index_with_headings() -> VaultIndex {
+        let post = |slug: &str, title: &str, path: &str| crate::types::PostMeta {
+            slug: slug.to_string(),
+            title: title.to_string(),
+            file_path: std::path::PathBuf::from(path),
+            tags: vec![],
+            created: None,
+            published: None,
+            updated: None,
+            is_hub: false,
+            hub_parent: None,
+            description: None,
+            visibility: None,
+            source: crate::types::NoteSource::Notes,
+            source_root: std::path::PathBuf::from("vault"),
+            raw_content: String::new(),
+        };
+        VaultIndex {
+            posts: vec![
+                post("target-note", "Target Note", "vault/Sub/Target Note.md"),
+                post("own", "Own", "vault/Own.md"),
+            ],
+            slug_map: [("target-note".to_string(), 0), ("own".to_string(), 1)].into(),
+            name_map: [("Target Note".to_string(), 0), ("Own".to_string(), 1)].into(),
+            heading_map: [
+                (
+                    "Target Note".to_string(),
+                    vec!["section-one".to_string(), "sub-section".to_string()],
+                ),
+                ("Own".to_string(), vec!["local-heading".to_string()]),
+            ]
+            .into(),
+            block_map: [
+                ("Target Note".to_string(), Default::default()),
+                ("Own".to_string(), Default::default()),
+            ]
+            .into(),
+        }
+    }
+
+    /// The wikilink pass over a line of the note `Own`, no code in it.
+    fn wikilinks(line: &str) -> String {
+        convert_wikilinks(line, &index_with_headings(), 1, None, &CodeMask::default())
+    }
+
+    /// The Markdown link pass over a text of the note `Own`, no code in it.
+    fn markdown_links(text: &str) -> String {
+        convert_markdown_links(text, &index_with_headings(), 1, None, &CodeMask::default())
+    }
+
+    #[test]
+    fn test_wikilink_names_a_note_with_extension_folder_or_other_case() {
+        let link = r#"<a href="/posts/target-note">"#;
+        assert_eq!(
+            wikilinks("[[Target Note.md]]"),
+            format!("{link}Target Note.md</a>")
+        );
+        assert_eq!(
+            wikilinks("[[Sub/Target Note]]"),
+            format!("{link}Sub/Target Note</a>")
+        );
+        assert_eq!(
+            wikilinks("[[target note]]"),
+            format!("{link}target note</a>")
+        );
+        assert_eq!(wikilinks("[[Other/Target Note]]"), "Other/Target Note");
+    }
+
+    #[test]
+    fn test_wikilink_follows_a_chain_of_headings_to_the_last_one() {
+        assert_eq!(
+            wikilinks("[[Target Note#Section One#Sub Section]]"),
+            r#"<a href="/posts/target-note#sub-section">Target Note &gt; Section One &gt; Sub Section</a>"#
+        );
+        assert_eq!(
+            wikilinks("[[Target Note#Section One]]"),
+            r#"<a href="/posts/target-note#section-one">Target Note &gt; Section One</a>"#
+        );
+        // A heading that the note does not have: the note alone.
+        assert_eq!(
+            wikilinks("[[Target Note#Section One#Nowhere]]"),
+            r#"<a href="/posts/target-note">Target Note</a>"#
+        );
+    }
+
+    #[test]
+    fn test_wikilink_without_a_target_names_a_place_in_the_note_itself() {
+        assert_eq!(
+            wikilinks("[[#Local Heading]]"),
+            r##"<a href="#local-heading">Local Heading</a>"##
+        );
+        assert_eq!(
+            wikilinks("[[#Local Heading|여기]]"),
+            r##"<a href="#local-heading">여기</a>"##
+        );
+        assert_eq!(
+            wikilinks("[[#^local-block]]"),
+            r##"<a href="#^local-block">^local-block</a>"##
+        );
+        // A heading of another note is not a heading of this one.
+        assert_eq!(wikilinks("[[#Section One]]"), "Section One");
+        assert_eq!(wikilinks("[[#Section One|이름]]"), "이름");
+    }
+
+    #[test]
+    fn test_wikilink_with_neither_target_nor_place_stays_as_written() {
+        assert_eq!(wikilinks("[[]] 와 [[|이름]]"), "[[]] 와 [[|이름]]");
+    }
+
+    #[test]
+    fn test_wikilink_alias_in_a_table_is_written_with_a_backslash() {
+        assert_eq!(
+            wikilinks(r"| [[Target Note\|표 안 이름]] |"),
+            r#"| <a href="/posts/target-note">표 안 이름</a> |"#
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_to_a_note_becomes_an_anchor_to_its_post() {
+        let link = r#"<a href="/posts/target-note">표시 글</a>"#;
+        assert_eq!(markdown_links("[표시 글](Target%20Note.md)"), link);
+        assert_eq!(markdown_links("[표시 글](<Target Note.md>)"), link);
+        assert_eq!(markdown_links("[표시 글](Target%20Note)"), link);
+        assert_eq!(markdown_links("[표시 글](Sub/Target%20Note.md)"), link);
+        assert_eq!(markdown_links("[표시 글](../Sub/target%20note.MD)"), link);
+        assert_eq!(
+            markdown_links("앞 [하나](Target%20Note.md), [둘](Own.md) 뒤"),
+            r#"앞 <a href="/posts/target-note">하나</a>, <a href="/posts/own">둘</a> 뒤"#
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_carries_its_heading_block_and_title() {
+        assert_eq!(
+            markdown_links("[글](Target%20Note.md#Section%20One)"),
+            r#"<a href="/posts/target-note#section-one">글</a>"#
+        );
+        assert_eq!(
+            markdown_links("[글](Target%20Note.md#^para-one)"),
+            r#"<a href="/posts/target-note#^para-one">글</a>"#
+        );
+        assert_eq!(
+            markdown_links("[글](Target%20Note.md#Nowhere)"),
+            r#"<a href="/posts/target-note">글</a>"#
+        );
+        assert_eq!(
+            markdown_links(r#"[글](Target%20Note.md "제목 <1>")"#),
+            r#"<a href="/posts/target-note" title="제목 &lt;1&gt;">글</a>"#
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_text_stays_markdown() {
+        assert_eq!(
+            markdown_links("[**굵게** 와 [괄호]](Target%20Note.md)"),
+            r#"<a href="/posts/target-note">**굵게** 와 [괄호]</a>"#
+        );
+        assert_eq!(
+            markdown_links("[![그림](/assets/a.png)](Target%20Note.md)"),
+            r#"<a href="/posts/target-note">![그림](/assets/a.png)</a>"#
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_to_a_note_that_is_not_published_leaves_its_text() {
+        assert_eq!(
+            markdown_links("앞 [표시 글](Private%20Note.md) 뒤"),
+            "앞 표시 글 뒤"
+        );
+        assert_eq!(
+            markdown_links("[표시 글](Other/Target%20Note.md)"),
+            "표시 글"
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_that_names_no_note_is_left_as_written() {
+        for text in [
+            "[글](https://example.com/Target%20Note.md)",
+            "[글](mailto:a@example.com)",
+            "[글](/about)",
+            "[글](no-such-name)",
+            "[글](figure.png)",
+            "[글](#^local-block)",
+            "[글](#no-such-heading)",
+            "[글](#local-heading)",
+            "![그림](Target%20Note.md)",
+            "`[글](Target%20Note.md)`",
+            "[글][ref]\n\n[ref]: Target%20Note.md",
+        ] {
+            assert_eq!(markdown_links(text), text);
+        }
+    }
+
+    #[test]
+    fn test_markdown_link_to_a_heading_of_the_note_itself_gets_its_address() {
+        assert_eq!(
+            markdown_links("[여기](#Local%20Heading)"),
+            r##"<a href="#local-heading">여기</a>"##
+        );
+        assert_eq!(
+            markdown_links("[여기](<#Local Heading>)"),
+            r##"<a href="#local-heading">여기</a>"##
+        );
+    }
+
+    #[test]
+    fn test_markdown_link_by_kind_of_note() {
+        let index = index_with_headings();
+        let pass = |kinds: [EntryKind; 2]| {
+            convert_markdown_links(
+                "[글](Target%20Note.md#Section%20One)",
+                &index,
+                1,
+                Some(&kinds),
+                &CodeMask::default(),
+            )
+        };
+        assert_eq!(
+            pass([EntryKind::Post, EntryKind::Post]),
+            r#"<a href="/posts/target-note#section-one">글</a>"#
+        );
+        assert_eq!(pass([EntryKind::SitePage, EntryKind::Post]), "글");
+        assert_eq!(
+            pass([EntryKind::RetiredHomepage, EntryKind::Post]),
+            r#"<a href="/">글</a>"#
+        );
+    }
+
+    #[test]
+    fn test_code_in_a_markdown_link_is_escaped_into_the_anchor() {
+        let (mask, mark) = hidden_code();
+        let index = index_with_headings();
+        let content = convert_markdown_links(
+            &format!("[see {mark}](<Target Note.md#^{mark}> \"{mark}\")"),
+            &index,
+            1,
+            None,
+            &mask,
+        );
+        assert_eq!(
+            mask.restore(&content),
+            format!(
+                r#"<a href="/posts/target-note#^{CODE_AS_TEXT}" title="{CODE_AS_TEXT}">see `"><script>`</a>"#
+            )
+        );
+    }
+
+    #[test]
+    fn test_links_to_this_note_are_spelled_out_before_the_text_is_embedded() {
+        let index = index_with_headings();
+        assert_eq!(
+            links_from("[[#Section One]] 과 [[#^para-one|이름]]", &index, 0),
+            "[[Target Note#Section One]] 과 [[Target Note#^para-one|이름]]"
+        );
+        assert_eq!(
+            links_from("[여기](#Section%20One) 와 [저기](Own.md)", &index, 0),
+            "[여기](<Target Note.md#Section%20One>) 와 [저기](Own.md)"
+        );
+        // A spelling other than the plain one is left alone.
+        let titled = r##"[여기](#Section%20One "제목")"##;
+        assert_eq!(links_from(titled, &index, 0), titled);
     }
 
     #[test]

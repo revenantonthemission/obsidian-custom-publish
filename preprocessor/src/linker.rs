@@ -1,14 +1,20 @@
 use std::collections::HashSet;
 
+use crate::links::{Local, inline_links, local};
 use crate::syntax::{WIKILINK_RE, frontmatter_range};
 use crate::transform::masked_body;
 use crate::types::{GraphEdge, GraphJson, GraphNode, Link, LinkGraph, VaultIndex};
 
-/// Parse all wikilinks in the vault and build forward/back link maps.
+/// Parse all links to notes in the vault and build forward/back link maps.
+///
+/// Both ways of writing a link count: `[[Note]]` and `[text](Note.md)`.
+/// Which note a link names is `VaultIndex::resolve_name`, as in the
+/// transform, so the graph holds a link exactly when the page shows one.
 ///
 /// A link in the frontmatter counts. In the body, a link written inside code
 /// is text and does not count: the body is read the way the transform reads
-/// it (`transform::masked_body`).
+/// it (`transform::masked_body`). A link to a place in the note itself
+/// (`[[#Heading]]`) names no other note and does not count.
 pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
     let wikilink_re = &*WIKILINK_RE;
     let n = index.posts.len();
@@ -20,6 +26,12 @@ pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
         let frontmatter =
             frontmatter_range(&post.raw_content).map_or("", |range| &post.raw_content[range]);
         let (mask, body) = masked_body(&post.raw_content);
+        let markdown_links = inline_links(&body).into_iter().filter_map(|link| {
+            match local(&mask.restore(&link.dest)) {
+                Some(Local::File { path, .. }) => Some(path),
+                _ => None,
+            }
+        });
         let targets = wikilink_re
             .captures_iter(frontmatter)
             .map(|cap| cap[1].trim().to_string())
@@ -27,10 +39,11 @@ pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
                 wikilink_re
                     .captures_iter(&body)
                     .map(|cap| mask.restore(cap[1].trim())),
-            );
+            )
+            .chain(markdown_links);
         for target_name in targets {
-            // Resolve target name to a post via name_map
-            if let Some(&target_idx) = index.name_map.get(target_name.as_str()) {
+            // Resolve the name as written to a post.
+            if let Some(target_idx) = index.resolve_name(target_name.as_str()) {
                 let target_slug = index.posts[target_idx].slug.clone();
                 let source_slug = post.slug.clone();
 

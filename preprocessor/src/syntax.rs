@@ -7,8 +7,18 @@ use regex::Regex;
 
 /// Matches `[[target]]`, `[[target#heading]]`, `[[target#heading|alias]]`.
 /// Groups: 1=target, 2=heading/block fragment (optional), 3=alias (optional).
-pub static WIKILINK_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\[\[([^\]#|]+?)(?:#([^\]|]+?))?(?:\|([^\]]+?))?\]\]").unwrap());
+///
+/// The target may be empty: `[[#heading]]` names a place in the note the
+/// link is written in. A match with neither a target nor a fragment
+/// (`[[]]`, `[[|alias]]`) is not a link, and the caller leaves it.
+///
+/// The bar in front of the alias may carry a backslash. In a table a bare
+/// bar ends the cell, so Obsidian has the alias of a link in a table written
+/// as `[[target\|alias]]`. A note name cannot hold a backslash, so the
+/// backslash is never part of the target.
+pub static WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\[\[([^\]#|]*?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+?))?\]\]").unwrap()
+});
 
 /// Matches `^block-id` annotations at end of lines.
 /// Group 1: the block ID (alphanumeric + hyphens).
@@ -19,10 +29,11 @@ pub static BLOCK_ID_RE: LazyLock<Regex> =
 /// `![[file.png|300x200]]`, or `![[file.png|caption]]`.
 /// The caption may hold a `]` that does not close the embed, so a caption can
 /// carry math such as `$A[r] = 4$`.
+/// The bar may carry a backslash, as it must in a table: `![[file.png\|300]]`.
 /// Groups: 1=filename, 2=extension, 3=pipe value (optional).
 pub static IMAGE_EMBED_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"!\[\[([^\]|]+?\.(?i:(png|jpg|jpeg|gif|svg|webp)))(?:\|((?:[^\]\n]|\][^\]\n])*\]?))?\]\]",
+        r"!\[\[([^\]|]+?\.(?i:(png|jpg|jpeg|gif|svg|webp)))(?:\\?\|((?:[^\]\n]|\][^\]\n])*\]?))?\]\]",
     )
     .unwrap()
 });
@@ -86,7 +97,71 @@ pub fn frontmatter_range(content: &str) -> Option<std::ops::Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE};
+    use super::{IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, WIKILINK_RE};
+
+    /// `(target, fragment, alias)` of the first wikilink in `input`.
+    fn wikilink(input: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
+        let caps = WIKILINK_RE.captures(input)?;
+        Some((
+            caps.get(1).map_or("", |m| m.as_str()),
+            caps.get(2).map(|m| m.as_str()),
+            caps.get(3).map(|m| m.as_str()),
+        ))
+    }
+
+    #[test]
+    fn wikilink_parts() {
+        assert_eq!(wikilink("[[Note]]"), Some(("Note", None, None)));
+        assert_eq!(
+            wikilink("[[Note|이름]]"),
+            Some(("Note", None, Some("이름")))
+        );
+        assert_eq!(
+            wikilink("[[Note#제목|이름]]"),
+            Some(("Note", Some("제목"), Some("이름")))
+        );
+        assert_eq!(
+            wikilink("[[Note#하나#둘]]"),
+            Some(("Note", Some("하나#둘"), None))
+        );
+    }
+
+    #[test]
+    fn wikilink_to_a_place_in_the_same_note_has_no_target() {
+        assert_eq!(wikilink("[[#제목]]"), Some(("", Some("제목"), None)));
+        assert_eq!(
+            wikilink("[[#^block-id]]"),
+            Some(("", Some("^block-id"), None))
+        );
+        assert_eq!(
+            wikilink("[[#제목|이름]]"),
+            Some(("", Some("제목"), Some("이름")))
+        );
+        // Matched, and left alone by the callers: no target and no fragment.
+        assert_eq!(wikilink("[[]]"), Some(("", None, None)));
+        assert_eq!(wikilink("[[|이름]]"), Some(("", None, Some("이름"))));
+    }
+
+    #[test]
+    fn wikilink_alias_bar_may_carry_a_backslash() {
+        assert_eq!(
+            wikilink(r"| [[Note\|표 안 이름]] |"),
+            Some(("Note", None, Some("표 안 이름")))
+        );
+        assert_eq!(
+            wikilink(r"[[Note#제목\|이름]]"),
+            Some(("Note", Some("제목"), Some("이름")))
+        );
+    }
+
+    #[test]
+    fn image_embed_bar_may_carry_a_backslash() {
+        let caps = IMAGE_EMBED_RE
+            .captures(r"| ![[figure.png\|50]] |")
+            .expect("expected image embed");
+        assert_eq!(&caps[1], "figure.png");
+        assert_eq!(caps.get(3).map(|m| m.as_str()), Some("50"));
+    }
 
     #[test]
     fn image_embed_extensions_are_case_insensitive() {

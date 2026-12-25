@@ -5,6 +5,7 @@ pub mod comments;
 pub mod d2;
 pub mod hub_dates;
 pub mod linker;
+pub(crate) mod links;
 pub mod mermaid;
 pub mod nav_tree;
 pub mod output;
