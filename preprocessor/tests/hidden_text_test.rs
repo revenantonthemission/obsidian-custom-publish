@@ -88,6 +88,38 @@ $$
 %%ZQHIDE16%%
 ";
 
+/// A code block whose closing fence is followed by a tab, then a comment.
+/// The tab does not keep the fence from closing the block, so the comment is
+/// a comment and not code.
+const FENCE_THEN_TAB: &str = "---
+published: 2024-02-08
+---
+ZQSEEN15
+
+```
+ZQSEEN16
+```\t
+
+%%
+ZQHIDE18
+%%
+
+ZQSEEN17
+";
+
+/// The line above a row of dashes, in the middle of a paragraph. Read as one
+/// paragraph, the bar and the comment are inline code. Read as the head of a
+/// table, the bar ends a cell and the comment is a comment.
+const TABLE_OR_CODE: &str = "---
+published: 2024-02-09
+---
+ZQSEEN18
+ZQSEEN19 ``|%%ZQHIDE19%%`` x
+| - | - |
+
+ZQHIDE20
+";
+
 /// No frontmatter: a stamping run adds three lines above the body.
 const NOT_STAMPED_YET: &str = "ZQSEEN14
 
@@ -144,6 +176,8 @@ fn publish_with(options: &[&str]) -> Run {
     );
     put(&notes, "Open After Text.md", OPEN_AFTER_TEXT);
     put(&notes, "Math Or Code.md", MATH_OR_CODE);
+    put(&notes, "Fence Then Tab.md", FENCE_THEN_TAB);
+    put(&notes, "Table Or Code.md", TABLE_OR_CODE);
     put(&notes, "Not Stamped Yet.md", NOT_STAMPED_YET);
     put(&pages, "About.md", "ZQSEEN10 %%ZQHIDE13%%\n");
 
@@ -229,6 +263,17 @@ fn visible_text_around_comments_is_kept() {
         "{open}"
     );
     assert!(run.text("posts/math-or-code.md").contains("ZQSEEN13"));
+    let table = run.text("posts/table-or-code.md");
+    assert!(
+        table.contains("ZQSEEN18") && table.contains("ZQSEEN19"),
+        "{table}"
+    );
+
+    // A comment below a code block goes without the text around it.
+    let fence = run.text("posts/fence-then-tab.md");
+    for seen in ["ZQSEEN15", "ZQSEEN16", "ZQSEEN17"] {
+        assert!(fence.contains(seen), "{seen} missing from: {fence}");
+    }
 }
 
 #[test]
@@ -262,6 +307,12 @@ fn a_note_cut_short_is_named_with_its_line_and_the_reason() {
             6,
             "a %% that does not start its line is never closed; Obsidian's editor reads a comment to the end of the note, its reading view may read none",
         ),
+        warning(
+            &run,
+            "Table Or Code.md",
+            5,
+            "a comment marker sits in inline code that is not code when its line is read on its own or as a table row",
+        ),
     ];
     let mut printed: Vec<String> = hidden_rest_lines(&run)
         .into_iter()
@@ -285,7 +336,7 @@ fn a_stamping_run_names_each_note_once_with_the_line_it_has_afterwards() {
         "a comment that starts with %% is never closed",
     );
     let lines = hidden_rest_lines(&run);
-    assert_eq!(lines.len(), 4, "{:?}", lines);
+    assert_eq!(lines.len(), 5, "{:?}", lines);
     assert!(lines.contains(&stamped.as_str()), "{:?}", lines);
 }
 

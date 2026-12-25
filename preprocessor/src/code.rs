@@ -32,7 +32,19 @@
 //! (`agreed`), and code that only the loose reading sees is listed
 //! (`loose_only`). A pass that must not be wrong about code, the removal of
 //! hidden text above all, trusts only what both readings see.
+//!
+//! # Other places where readers part ways
+//!
+//! - A fence followed by a tab closes its block (CommonMark 0.31). The parser
+//!   here lets only spaces follow, so such tabs are given to it as spaces
+//!   (`fence_tabs_as_spaces`).
+//! - Which backticks pair up depends on where a paragraph starts. The site's
+//!   renderer lets a table start in the middle of a paragraph and ends a
+//!   list item's paragraph at a line that holds only an HTML tag; the parser
+//!   here does neither. A code span is therefore the same for both only when
+//!   its line gives that span on its own (`evident_on_its_line`).
 
+use std::borrow::Cow;
 use std::ops::Range;
 
 use pulldown_cmark::{CodeBlockKind, Event, LinkType, Options, Parser, Tag, TagEnd};
@@ -93,7 +105,9 @@ pub fn code_map(text: &str) -> CodeMap {
     // Images and wikilinks that are open, innermost last.
     let mut captions: Vec<bool> = Vec::new();
 
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    // Same length as `text`: every range below is a range of `text`.
+    let parsed = fence_tabs_as_spaces(text);
+    for (event, range) in Parser::new_ext(&parsed, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(kind)) => {
                 open_block = Some(CodeBlock {
@@ -136,6 +150,163 @@ pub fn code_map(text: &str) -> CodeMap {
         compare_with_loose_reading(text, &mut map);
     }
     map
+}
+
+/// `text` with every tab that follows a code fence to the end of its line
+/// turned into a space.
+///
+/// A closing fence "may be followed only by spaces or tabs" (CommonMark
+/// 0.31), and the site's renderer reads it so. The parser here accepts spaces
+/// only: after a fence that ends in a tab it would read on to the end of the
+/// note as code, and a comment below the block would be kept as code that the
+/// site then shows as text. The result has the length of `text`, so a
+/// position in one is the same position in the other. Nothing else changes
+/// for the parser: white space after an opening fence was never part of its
+/// words, and inside a block the line is code either way.
+fn fence_tabs_as_spaces(text: &str) -> Cow<'_, str> {
+    if !text.contains('\t') {
+        return Cow::Borrowed(text);
+    }
+    let bytes = text.as_bytes();
+    let mut changed: Option<Vec<u8>> = None;
+    let mut line_start = 0;
+    while line_start < bytes.len() {
+        // A line ends at `\n`, at `\r\n` or at a `\r` alone.
+        let line_end = bytes[line_start..]
+            .iter()
+            .position(|byte| matches!(byte, b'\n' | b'\r'))
+            .map_or(bytes.len(), |offset| line_start + offset);
+        let line = &bytes[line_start..line_end];
+        let kept = line.len()
+            - line
+                .iter()
+                .rev()
+                .take_while(|byte| matches!(byte, b' ' | b'\t'))
+                .count();
+        if line[kept..].contains(&b'\t') && is_fence_alone(&line[..kept]) {
+            let all = changed.get_or_insert_with(|| bytes.to_vec());
+            for byte in &mut all[line_start + kept..line_end] {
+                *byte = b' ';
+            }
+        }
+        line_start = line_end + 1;
+    }
+    match changed {
+        // Only ASCII tabs became ASCII spaces.
+        Some(all) => Cow::Owned(String::from_utf8(all).expect("still UTF-8")),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// `line` is a run of three or more backticks or tildes, with nothing before
+/// it but white space and quote markers.
+fn is_fence_alone(line: &[u8]) -> bool {
+    let lead = line
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t' | b'>'))
+        .count();
+    let run = &line[lead..];
+    run.len() >= 3 && matches!(run[0], b'`' | b'~') && run.iter().all(|byte| *byte == run[0])
+}
+
+/// Whether the code span at `span`, which lies on one line of `text`, is the
+/// same span when that line is read without the lines around it, and when it
+/// is read as a row of a table.
+///
+/// Which backticks pair up depends on where the paragraph starts and on
+/// whether a `|` ends a table cell, and readers do not agree on either. The
+/// site's renderer lets a table start in the middle of a paragraph, so the
+/// line above a row of dashes is cut into cells there, while the parser here
+/// reads on in one paragraph. It also ends the paragraph of a list item or a
+/// quote at a line that holds only an HTML tag. A span that survives both
+/// ways of reading its line is code to every reader that reads the line as
+/// text at all.
+pub(crate) fn evident_on_its_line(text: &str, span: &Range<usize>) -> bool {
+    let line_start = text[..span.start].rfind('\n').map_or(0, |at| at + 1);
+    let line_end = text[span.end..]
+        .find('\n')
+        .map_or(text.len(), |at| span.end + at);
+    let line = line_start..line_start + text[line_start..line_end].trim_end_matches('\r').len();
+
+    if !is_span_alone(text, &line, span) {
+        return false;
+    }
+    if !near_a_row_of_dashes(text, &line) {
+        return true;
+    }
+    // A backslash keeps a `|` from ending a cell. Readers differ on a `|`
+    // after two backslashes, so both ways of counting must give the span.
+    [false, true].into_iter().all(|count_pairs| {
+        let cell = cell_around(text, &line, span.start, count_pairs);
+        is_span_alone(text, &cell, span)
+    })
+}
+
+/// Whether `piece`, read as a text of its own, holds the code span `span`.
+fn is_span_alone(text: &str, piece: &Range<usize>, span: &Range<usize>) -> bool {
+    if span.start < piece.start || piece.end < span.end {
+        return false;
+    }
+    // Leading white space would make the piece an indented code block.
+    let content = text[piece.clone()].trim_start_matches([' ', '\t']);
+    let start = piece.end - content.len();
+    if span.start < start {
+        return false;
+    }
+    let wanted = span.start - start..span.end - start;
+    code_map(content)
+        .spans
+        .iter()
+        .any(|found| found.range == wanted && found.agreed && !found.in_caption)
+}
+
+/// Whether the lines around `line`, up to the nearest blank line on each
+/// side, hold a line made of dashes, colons and bars only: the row under the
+/// head of a table, or what one reader may take for it.
+fn near_a_row_of_dashes(text: &str, line: &Range<usize>) -> bool {
+    let is_blank = |candidate: &str| candidate.trim_matches([' ', '\t', '>', '\r']).is_empty();
+    let is_dashes = |candidate: &str| {
+        let row = candidate.trim_matches([' ', '\t', '>', '\r']);
+        row.contains('-')
+            && row
+                .chars()
+                .all(|ch| matches!(ch, '-' | ':' | '|' | ' ' | '\t'))
+    };
+    let before = text[..line.start].lines().rev();
+    let after = text[line.end..].lines().skip(1);
+    before
+        .take_while(|candidate| !is_blank(candidate))
+        .any(is_dashes)
+        || after
+            .take_while(|candidate| !is_blank(candidate))
+            .any(is_dashes)
+}
+
+/// The table cell of `line` that holds the byte at `at`: the stretch between
+/// the nearest `|` on each side that no backslash turns into text. With
+/// `count_pairs`, two backslashes before a `|` cancel out and the `|` ends a
+/// cell; without it, any backslash before a `|` keeps it text.
+fn cell_around(text: &str, line: &Range<usize>, at: usize, count_pairs: bool) -> Range<usize> {
+    let bytes = text.as_bytes();
+    let ends_cell = |bar: usize| {
+        let backslashes = bytes[line.start..bar]
+            .iter()
+            .rev()
+            .take_while(|byte| **byte == b'\\')
+            .count();
+        if count_pairs {
+            backslashes % 2 == 0
+        } else {
+            backslashes == 0
+        }
+    };
+    let bars = || (line.start..line.end).filter(|index| bytes[*index] == b'|' && ends_cell(*index));
+    let start = bars()
+        .take_while(|bar| *bar < at)
+        .last()
+        .map_or(line.start, |bar| bar + 1);
+    let end = bars().find(|bar| *bar >= at).unwrap_or(line.end);
+    start..end
 }
 
 /// The marks around the number of a piece of code that a [`CodeMask`] took
@@ -391,6 +562,12 @@ fn loose_reading(text: &str, strict: &CodeMap) -> Loose {
                 && !in_tilde_fence(line_start + start);
             if opens_math_block {
                 rewritten.extend(std::iter::repeat_n('~', math_fence + length));
+                // Tildes right after the `$$` are words on its line. Run
+                // together with the fence they would make a longer fence,
+                // one that also closes a block.
+                if line[end..].starts_with('~') {
+                    rewritten.push(GUARD);
+                }
                 math_lines.push(index);
             } else {
                 // After a backslash the run must follow at once: the
@@ -426,6 +603,8 @@ fn loose_reading(text: &str, strict: &CodeMap) -> Loose {
         fences: Vec::new(),
         spans: Vec::new(),
     };
+    // A block of math also closes on `$$` followed by a tab.
+    let rewritten = fence_tabs_as_spaces(&rewritten);
     for (event, range) in Parser::new_ext(&rewritten, options).into_offset_iter() {
         match event {
             Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(_))) => {
@@ -869,6 +1048,161 @@ mod tests {
         let (seen, loose_only) = readings(text);
         assert_eq!(seen, [("`span`", true)]);
         assert!(loose_only.is_empty());
+    }
+
+    #[test]
+    fn tildes_right_after_a_math_fence_are_words_not_a_longer_fence() {
+        // To the site `$$~~~` opens a block of math, as `$$` does, and never
+        // closes one. Here the math runs to the end, over the code block.
+        let text = "$$\n$$~~~\n\n~~~\ncode\n~~~\n";
+        let (seen, _) = readings(text);
+        assert_eq!(seen, [("~~~\ncode\n~~~", false)]);
+        // A `$$` alone on its line does close it.
+        let closed = "$$\nx\n$$\n\n~~~\ncode\n~~~\n";
+        assert_eq!(readings(closed).0, [("~~~\ncode\n~~~", true)]);
+    }
+
+    // --- A fence followed by a tab ---
+
+    /// Whether `needle` lies in a code block of `text`.
+    fn in_a_block(text: &str, needle: &str) -> bool {
+        let at = text.find(needle).expect("the needle is in the text");
+        code_map(text)
+            .blocks
+            .iter()
+            .any(|block| block.range.contains(&at))
+    }
+
+    #[test]
+    fn a_fence_followed_by_a_tab_closes_its_block() {
+        let backticks = "```\ncode\n```\t\nafter `b`\n";
+        assert_eq!(block_text(backticks), ["code\n"]);
+        assert_eq!(spans(backticks), ["`b`"]);
+
+        let tildes = "~~~\ncode\n~~~ \t \nafter\n";
+        assert_eq!(block_text(tildes), ["code\n"]);
+        assert!(!in_a_block(tildes, "after"));
+
+        let quoted = "> ```\n> code\n> ```\t\n> after\n";
+        assert_eq!(block_text(quoted), ["code\n"]);
+        assert!(!in_a_block(quoted, "after"));
+
+        let in_a_list = "- item\n\n  ```\n  code\n  ```\t\n  after\n";
+        assert_eq!(block_text(in_a_list), ["code\n"]);
+        assert!(!in_a_block(in_a_list, "after"));
+
+        let crlf = "```\r\ncode\r\n```\t\r\nafter\r\n";
+        assert!(in_a_block(crlf, "code"));
+        assert!(!in_a_block(crlf, "after"));
+    }
+
+    #[test]
+    fn a_tab_after_a_fence_changes_nothing_else() {
+        // After an opening fence.
+        assert_eq!(block_text("```\t\ncode\n```\n"), ["code\n"]);
+        // Inside a longer fence the line is code, tab and all.
+        assert_eq!(
+            block_text("````\n```\t\nstill code\n````\n"),
+            ["```\t\nstill code\n"]
+        );
+        // A fence too short to close stays code as well.
+        assert_eq!(block_text("````\ncode\n```\t\n````\n"), ["code\n```\t\n"]);
+    }
+
+    #[test]
+    fn only_tabs_after_a_fence_are_given_as_spaces() {
+        use super::fence_tabs_as_spaces;
+        use std::borrow::Cow;
+
+        assert!(matches!(
+            fence_tabs_as_spaces("```\ncode\n``` \n"),
+            Cow::Borrowed(_)
+        ));
+        let text = "a\tb\n```\t\n> ~~~ \t\n\t```\t\n- ```\t\n```js\t\ncode\t\n";
+        let given = fence_tabs_as_spaces(text);
+        assert_eq!(
+            given,
+            "a\tb\n``` \n> ~~~  \n\t``` \n- ```\t\n```js\t\ncode\t\n"
+        );
+        assert_eq!(given.len(), text.len());
+    }
+
+    #[test]
+    fn a_block_of_math_closes_on_dollars_followed_by_a_tab() {
+        // Were the tab not read as the site reads it, the math would run on
+        // over the code block and the two readings would part.
+        let text = "$$\nx\n$$\t\n\n~~~\ncode\n~~~\n";
+        assert_eq!(readings(text).0, [("~~~\ncode\n~~~", true)]);
+    }
+
+    // --- A code span that its line gives on its own ---
+
+    /// Whether the span that reads `code` in `text` is evident on its line.
+    fn evident(text: &str, code: &str) -> bool {
+        let map = code_map(text);
+        let span = map
+            .spans
+            .iter()
+            .find(|span| &text[span.range.clone()] == code)
+            .unwrap_or_else(|| panic!("no span {code:?} in {:?}", spans(text)));
+        super::evident_on_its_line(text, &span.range)
+    }
+
+    #[test]
+    fn a_span_that_needs_no_other_line_is_evident() {
+        assert!(evident("a `%%x%%` b\n", "`%%x%%`"));
+        assert!(evident("first `one`\nthen `%%x%%` here\nlast\n", "`%%x%%`"));
+        assert!(evident("> a `%%x%%` b\n", "`%%x%%`"));
+        assert!(evident("- item\n    more `%%x%%` here\n", "`%%x%%`"));
+        assert!(evident("## Use `%%x%%` now\n", "`%%x%%`"));
+    }
+
+    #[test]
+    fn a_span_that_a_backtick_on_the_line_above_makes_is_not_evident() {
+        // The first two backticks pair over the line break. Without the line
+        // above, the second and the third pair, and `%%c%%` is plain text.
+        let text = "x `y\nA ` b `%%c%%` z\n";
+        assert_eq!(spans(text), ["`y\nA `", "`%%c%%`"]);
+        assert!(!evident(text, "`%%c%%`"));
+    }
+
+    #[test]
+    fn a_span_that_a_table_would_cut_is_not_evident() {
+        // The site starts a table at the second line and cuts it at the bar.
+        // The parser here reads on in one paragraph.
+        let text = "intro\na ``|%%x%%`` b\n| - | - |\n";
+        assert_eq!(spans(text), ["``|%%x%%``"]);
+        assert!(!evident(text, "``|%%x%%``"));
+        // Far from any row of dashes a bar is a bar.
+        assert!(evident(
+            "intro\na ``|%%x%%`` b\n\n| - | - |\n",
+            "``|%%x%%``"
+        ));
+    }
+
+    #[test]
+    fn a_span_inside_one_table_cell_is_evident() {
+        let text = "| `%%a%%` | b |\n| - | - |\n| c | `%%d%%` |\n";
+        assert!(evident(text, "`%%a%%`"));
+        assert!(evident(text, "`%%d%%`"));
+    }
+
+    #[test]
+    fn a_cell_ends_at_a_bar_that_no_backslash_turns_into_text() {
+        use super::cell_around;
+
+        let line = "a | b \\| c \\\\| d | e";
+        let cell = |at_text: &str, count_pairs: bool| {
+            let at = line.find(at_text).unwrap();
+            &line[cell_around(line, &(0..line.len()), at, count_pairs)]
+        };
+        assert_eq!(cell("a", false), "a ");
+        // One backslash keeps the bar by either count.
+        assert_eq!(cell("b", false), " b \\| c \\\\| d ");
+        assert_eq!(cell("b", true), " b \\| c \\\\");
+        // Two backslashes cancel out for a reader that counts them.
+        assert_eq!(cell("d", true), " d ");
+        assert_eq!(cell("e", false), " e");
     }
 }
 

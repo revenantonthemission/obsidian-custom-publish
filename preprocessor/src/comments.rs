@@ -25,7 +25,7 @@
 use std::ops::Range;
 use std::path::Path;
 
-use crate::code::code_map;
+use crate::code::{code_map, evident_on_its_line};
 
 const PERCENT: &str = "%%";
 const HTML_OPEN: &str = "<!--";
@@ -67,8 +67,14 @@ pub enum Reason {
     CodeOpenInComment,
     /// The `%%` that would close the comment has a backslash before it.
     EscapedCloser,
-    /// The `%%` sits in inline code that runs over more than one line.
+    /// The marker sits in inline code that runs over more than one line.
+    /// Readers do not always end a paragraph in the same place, so they do
+    /// not always see such a span.
     CodeOverLines,
+    /// The marker sits in inline code that is code only while its line is
+    /// read together with the lines around it: on its own, or as a row of a
+    /// table, the line pairs its backticks another way.
+    CodeOnlyInContext,
     /// The marker is code by one reading of the `$` signs in the note and
     /// not code by another (`code::code_map`).
     MathOrCode,
@@ -95,7 +101,12 @@ impl Reason {
                 "a comment holds a backtick or a code fence that is still open at the next %%; Obsidian's editor and reading view end it in different places"
             }
             Reason::EscapedCloser => "the %% that should close a comment has a backslash before it",
-            Reason::CodeOverLines => "a %% sits in inline code that runs over more than one line",
+            Reason::CodeOverLines => {
+                "a comment marker sits in inline code that runs over more than one line"
+            }
+            Reason::CodeOnlyInContext => {
+                "a comment marker sits in inline code that is not code when its line is read on its own or as a table row"
+            }
             Reason::MathOrCode => {
                 "a comment marker sits in code that is code by one reading of the $ signs in the note and math or text by another"
             }
@@ -129,8 +140,9 @@ pub fn strip_comments(content: &str) -> String {
 ///
 /// Markers are text in two places only: on the lines of a fenced code block
 /// (backticks or tildes, also in a quote or a list item) and inside inline
-/// code that stays on one line. A `%%` with a backslash before it is text as
-/// well. Everywhere else:
+/// code that stays on one line and is code however that line is read (see
+/// below). A `%%` with a backslash before it is text as well. Everywhere
+/// else:
 ///
 /// - `<!--` hides up to the next `-->`.
 /// - `%%` with another `%%` later on the same line hides that pair.
@@ -160,6 +172,12 @@ pub fn strip_comments(content: &str) -> String {
 ///   `<!--` does not make it text.
 /// - Code that only one reading of the note's `$` signs sees is not trusted
 ///   (`code::code_map`): a marker inside it hides the rest of the note.
+/// - Inline code is trusted only when its line gives the same code without
+///   the lines around it, and as one cell of a table when a row of dashes is
+///   near (`code::evident_on_its_line`). Inline code that runs over more
+///   than one line is not trusted at all. Readers of Markdown do not end
+///   paragraphs and table cells in the same places, so such code is code to
+///   some of them only. A marker inside it hides the rest of the note.
 /// - When removing a comment puts the text on its two sides together into a
 ///   new marker, the rest of the note is hidden from there.
 pub fn strip(content: &str) -> Stripped {
@@ -204,7 +222,8 @@ fn strip_within(content: &str, limit: usize) -> Stripped {
             cuts.push(match opener {
                 Opener::Percent => percent_cut(content, &lines, &cuts, at),
                 Opener::Html => html_cut(content, at),
-                Opener::PercentInCodeOverLines => Cut::rest(at, content, Reason::CodeOverLines),
+                Opener::InCodeOverLines => Cut::rest(at, content, Reason::CodeOverLines),
+                Opener::InCodeOnlyInContext => Cut::rest(at, content, Reason::CodeOnlyInContext),
                 Opener::InDisputedCode => Cut::rest(at, content, Reason::MathOrCode),
                 Opener::Joined => Cut::rest(at, content, Reason::JoinedMarker),
             });
@@ -250,8 +269,10 @@ impl Cut {
 enum Opener {
     Percent,
     Html,
-    /// A `%%` inside inline code that runs over more than one line.
-    PercentInCodeOverLines,
+    /// A marker inside inline code that runs over more than one line.
+    InCodeOverLines,
+    /// A marker inside inline code that its line alone does not give.
+    InCodeOnlyInContext,
     /// A marker inside code that only one reading of the note's math sees.
     InDisputedCode,
     /// A marker made of text from both sides of a removed comment.
@@ -299,13 +320,17 @@ fn first_opener(
         let escaped = || position.is_some_and(|position| is_escaped(&view.text, position));
         match (is_percent, cover) {
             (true, Cover::Code) => from = at + PERCENT.len(),
-            (false, Cover::Code | Cover::CodeOverLines) => from = at + HTML_OPEN.len(),
-            (true, Cover::CodeOverLines) => return Some((at, Opener::PercentInCodeOverLines)),
+            (false, Cover::Code) => from = at + HTML_OPEN.len(),
+            (_, Cover::CodeOverLines) => return Some((at, Opener::InCodeOverLines)),
             // Only the first `%` is escaped: `\%%%` still holds a marker.
-            // In disputed code the backslash is text by one reading and an
-            // escape by the other, and the `%%` is text by both.
-            (true, Cover::None | Cover::Disputed) if escaped() => from = at + 1,
+            // In code that one reading sees and another does not, the
+            // backslash is text by one and an escape by the other, and the
+            // `%%` is text by both.
+            (true, Cover::None | Cover::Disputed | Cover::CodeOnlyInContext) if escaped() => {
+                from = at + 1;
+            }
             (_, Cover::Disputed) => return Some((at, Opener::InDisputedCode)),
+            (_, Cover::CodeOnlyInContext) => return Some((at, Opener::InCodeOnlyInContext)),
             (true, Cover::None) => return Some((at, Opener::Percent)),
             (false, Cover::None) => return Some((at, Opener::Html)),
         }
@@ -334,8 +359,8 @@ fn joined_marker(view: &View, shield: &Shield) -> Option<(usize, Opener)> {
                 }
                 let is_text = match shield.cover(start) {
                     Cover::Code => true,
-                    Cover::CodeOverLines => marker == HTML_OPEN,
-                    Cover::None | Cover::Disputed => {
+                    Cover::CodeOverLines => false,
+                    Cover::None | Cover::Disputed | Cover::CodeOnlyInContext => {
                         marker == PERCENT && is_escaped(&view.text, start)
                     }
                 };
@@ -599,6 +624,10 @@ struct Code {
     agreed: bool,
     /// It runs over more than one line.
     over_lines: bool,
+    /// Inline code on one line that the line alone gives as well
+    /// (`code::evident_on_its_line`). Looked at only for code that holds a
+    /// marker; true for everything else.
+    evident: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -608,6 +637,8 @@ enum Cover {
     Code,
     /// In inline code that runs over more than one line.
     CodeOverLines,
+    /// In inline code on one line that the line alone does not give.
+    CodeOnlyInContext,
     /// In code that only one reading of the note's math sees.
     Disputed,
 }
@@ -628,6 +659,7 @@ impl Shield {
                         range: block.range.start + first_line..block.range.end,
                         agreed: block.agreed,
                         over_lines: true,
+                        evident: true,
                     }
                 })
                 .collect(),
@@ -635,10 +667,18 @@ impl Shield {
                 .spans
                 .into_iter()
                 .filter(|span| !span.in_caption)
-                .map(|span| Code {
-                    over_lines: text[span.range.clone()].contains('\n'),
-                    range: span.range,
-                    agreed: span.agreed,
+                .map(|span| {
+                    let code = &text[span.range.clone()];
+                    let over_lines = code.contains('\n');
+                    let holds_marker = code.contains(PERCENT) || code.contains(HTML_OPEN);
+                    Code {
+                        over_lines,
+                        evident: over_lines
+                            || !holds_marker
+                            || evident_on_its_line(text, &span.range),
+                        range: span.range,
+                        agreed: span.agreed,
+                    }
                 })
                 .collect(),
             loose_only: map.loose_only,
@@ -654,10 +694,11 @@ impl Shield {
             };
         }
         if let Some(span) = holder(&self.spans, |code| &code.range, position) {
-            return match (span.agreed, span.over_lines) {
-                (false, _) => Cover::Disputed,
-                (true, true) => Cover::CodeOverLines,
-                (true, false) => Cover::Code,
+            return match (span.agreed, span.over_lines, span.evident) {
+                (false, _, _) => Cover::Disputed,
+                (true, true, _) => Cover::CodeOverLines,
+                (true, false, false) => Cover::CodeOnlyInContext,
+                (true, false, true) => Cover::Code,
             };
         }
         if holder(&self.loose_only, |range| range, position).is_some() {
@@ -1249,6 +1290,68 @@ mod tests {
         assert_eq!(notice(note), None);
     }
 
+    // --- Code that only one way of reading a line sees ---
+
+    #[test]
+    fn a_comment_below_a_fence_that_ends_in_a_tab() {
+        // The tab does not keep the fence from closing its block.
+        let note = "```\n%%text%%\n```\t\n%%hidden%%\nseen\n";
+        assert_eq!(strip_comments(note), "```\n%%text%%\n```\t\n\nseen\n");
+        assert_eq!(notice(note), None);
+    }
+
+    #[test]
+    fn a_code_block_under_math_that_tildes_do_not_close() {
+        // `$$~~~` closes no block of math for the site, which then reads the
+        // code block as math. Here the block is code.
+        let note = "$$\n$$~~~\n\n~~~\n%%text%%\n~~~\nafter\n";
+        assert_eq!(strip_comments(note), "$$\n$$~~~\n\n~~~\n");
+        assert_eq!(notice(note), Some((5, Reason::MathOrCode)));
+    }
+
+    #[test]
+    fn a_marker_in_code_that_the_line_above_makes() {
+        // With the line above, `%%c%%` is code. Alone, the line pairs its
+        // first two backticks and `%%c%%` is a comment.
+        let note = "x `y\nA ` b `%%c%%` z\nlast\n";
+        assert_eq!(strip_comments(note), "x `y\nA ` b `\n");
+        assert_eq!(notice(note), Some((2, Reason::CodeOnlyInContext)));
+    }
+
+    #[test]
+    fn a_marker_in_code_that_a_table_would_cut() {
+        let note = "intro\na ``|%%x%%`` b\n| - | - |\nlast\n";
+        assert_eq!(strip_comments(note), "intro\na ``|\n");
+        assert_eq!(notice(note), Some((2, Reason::CodeOnlyInContext)));
+        // The same line with no row of dashes near it is one paragraph to
+        // every reader.
+        let plain = "intro\na ``|%%x%%`` b\nlast\n";
+        assert_eq!(strip_comments(plain), plain);
+        assert_eq!(notice(plain), None);
+    }
+
+    #[test]
+    fn an_html_marker_in_code_that_a_table_would_cut() {
+        let note = "intro\na ``|<!-- x`` b\n| - | - |\nlast\n";
+        assert_eq!(strip_comments(note), "intro\na ``|\n");
+        assert_eq!(notice(note), Some((2, Reason::CodeOnlyInContext)));
+    }
+
+    #[test]
+    fn an_escaped_marker_in_such_code_is_text() {
+        // Text by both readings: code in one, escaped in the other.
+        let note = "intro\na ``|\\%%x`` b\n| - | - |\n";
+        assert_eq!(strip_comments(note), note);
+        assert_eq!(notice(note), None);
+    }
+
+    #[test]
+    fn code_in_a_table_cell_keeps_its_markers() {
+        let note = "| `%%text%%` | b |\n| - | - |\n| c | `<!-- text -->` |\n";
+        assert_eq!(strip_comments(note), note);
+        assert_eq!(notice(note), None);
+    }
+
     // --- What removing a comment does to the text around it ---
 
     #[test]
@@ -1375,6 +1478,15 @@ mod tests {
             strip_comments("a `code\nmore` %%hidden%% b\n"),
             "a `code\nmore`  b\n"
         );
+    }
+
+    #[test]
+    fn an_html_marker_in_inline_code_that_runs_over_lines() {
+        // Readers do not always end a paragraph in the same place, so the
+        // span is not code to all of them.
+        let note = "first\na `code <!--kept\nstill` b\nlast\n";
+        assert_eq!(strip_comments(note), "first\na `code \n");
+        assert_eq!(notice(note), Some((2, Reason::CodeOverLines)));
     }
 
     // --- HTML comments ---
