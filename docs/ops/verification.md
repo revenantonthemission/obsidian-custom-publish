@@ -116,7 +116,7 @@ cd site && npx playwright install && cd ..   # 브라우저가 없을 때 한 �
 just verify
 ```
 
-`just verify`는 20분 안팎이 걸립니다. 빠르게 볼 때는 `just verify-fast`를 씁니다.
+GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 기록](#실측-기록)). Mac에서는 아직 재지 않았습니다. 빠르게 볼 때는 `just verify-fast`를 씁니다.
 
 ## 실패를 읽는 법
 
@@ -125,13 +125,82 @@ just verify
 | `check-node-version: ERROR: node … is running` | Node가 `.node-version`과 다름 | 적힌 버전으로 바꿈 |
 | `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름 | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
 | `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 판정 |
-| `link-sweep`의 unexpected broken link | 빌드 결과에 끊긴 내부 링크 | 링크나 파일 이름을 고침. 일부러 둔 것이면 `site/scripts/crossunit/known-broken-links.json`에 선언 |
-| 작업이 시작되지 않고 취소됨 ("not acquired by Runner") | GitHub가 macOS 러너를 배정하지 못함 | 다시 실행. 코드의 문제가 아님 |
+| `link-sweep: … has no emitted target`, `N undeclared broken link(s)` | 빌드 결과에 끊긴 내부 링크 | 링크나 파일 이름을 고침. 일부러 둔 것이면 `site/scripts/crossunit/known-broken-links.json`에 선언 |
+| 작업이 15분쯤 기다리다 시작하지 못하고 취소됨 ("not acquired by Runner") | GitHub가 macOS 러너를 배정하지 못함 | 실패한 작업만 다시 실행. 코드의 문제가 아님 |
 
 실패한 테스트를 건너뛰거나 끄는 것으로 통과시키지 않습니다.
+
+## 실측 기록
+
+판정을 믿어도 되는지 직접 돌려 본 기록입니다. 워크플로, 러너 이미지, 도구 버전을 바꾸면 다시 재고, 날짜를 붙여 아래에 더합니다.
+
+### 2026-12-25: 처음 켠 날
+
+대상은 PR 12의 커밋 `bdff91e`입니다. Actions 실행 하나([51751474787](https://github.com/revenantonthemission/obsidian-custom-publish/actions/runs/51751474787))를 "Re-run all jobs"로 되풀이했습니다. 그래서 커밋과 워크플로가 매번 같습니다. 캐시를 쓰지 않으므로 매번 새 가상 머신이 저장소를 새로 받아 처음부터 빌드합니다. 시도 번호는 그 실행의 "Attempt"입니다.
+
+| 시도 | `verify-linux` | `verify-macos` | macOS 러너를 기다린 시간 |
+| --- | --- | --- | --- |
+| 1 | 통과, 8분 54초 | 시작하지 못하고 취소됨 | 15분 2초 |
+| 2 (실패한 작업만 다시 실행) | 다시 돌리지 않음 | 통과, 13분 52초 | 5분 4초 |
+| 3 | 통과, 8분 58초 | 통과, 15분 26초 | 5분 5초 |
+| 4 | 통과, 6분 3초 | 통과, 14분 19초 | 4초 |
+| 5 | 통과, 6분 57초 | 통과, 16분 38초 | 5초 |
+| 6 | 통과, 6분 56초 | 시작하지 못하고 취소됨 | 15분 1초 |
+| 7 (실패한 작업만 다시 실행) | 다시 돌리지 않음 | 통과, 10분 8초 | 3초 |
+
+작업 시간은 러너가 작업을 시작한 때부터 끝난 때까지입니다. 러너를 기다린 시간은 들어 있지 않습니다.
+
+읽은 것:
+
+- **테스트 판정은 흔들리지 않았습니다.** 실제로 돈 작업은 모두 통과했습니다. `verify-linux` 다섯 번 가운데 다섯 번, `verify-macos` 다섯 번 가운데 다섯 번입니다. 다섯 번은 문턱이지 증명이 아닙니다. 앞으로 PR마다 도는 실행이 기록을 더합니다.
+- **러너 배정은 흔들렸습니다.** macOS 작업을 일곱 번 걸었고 그 가운데 두 번(시도 1, 6)은 러너를 받지 못해 GitHub가 15분 뒤에 취소했습니다. 작업에 붙은 설명은 "The job was not acquired by Runner of type hosted even after multiple attempts"와 "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."입니다. 2026-12-22의 시험에서도 같은 일이 있었습니다. 실패한 작업만 다시 실행하면 두 번 모두 통과했습니다. 아래의 고의 결함 실행까지 합치면 이날 macOS 작업을 9번 걸어 3번이 이렇게 취소됐습니다.
+- **그래서 "5회 연속 통과"는 이렇게 읽었습니다.** 같은 커밋에서 작업마다 다섯 번 통과했고 실패한 판정은 없습니다. 다만 손대지 않고 끝까지 간 실행은 다섯 번 가운데 세 번(시도 3, 4, 5)이고, 나머지 두 번은 다시 실행이 필요했습니다.
+- **걸리는 시간.** Linux 작업은 6~9분, macOS 작업은 10~17분입니다. 그 가운데 `just verify` 자체는 9~15분입니다. 도구 설치는 1분이 안 걸립니다.
+- **토큰.** 실행 로그의 "GITHUB_TOKEN Permissions"에 `Contents: read`와 `Metadata: read`만 찍혔습니다.
+- **통과한 내용** (시도 2의 macOS 로그). Rust 테스트 전부, 단위 테스트 638개(파일 56개), 속성 테스트 36개, 40쪽 빌드, 링크 검사(`810 internal references across 40 pages resolve, apart from 1 declared known broken link(s)`), 교차 단위 검사 16개, `{"command":"test:e2e","result":"pass"}`.
+- **도구 버전** (같은 로그). 러너 이미지 `macos-26-arm64` 20261215.0569.1, just 1.59.0, d2 0.11.0, typst 0.15.1, cargo와 rustc 1.100.1, Chrome 159.0.8154.59.
+
+### 고의 결함에서 실패하는가
+
+픽스처 글 `fixtures/vault/Notes/Simple Post.md`의 끝에 없는 글로 가는 링크 한 줄을 넣은 커밋(`2368c1b`)을 올렸습니다.
+
+| 작업 | 결과 | 멈춘 곳 |
+| --- | --- | --- |
+| `verify-linux` | 실패, 7분 8초. 다시 실행에서도 실패, 8분 36초 | "Content check" 단계(`just verify-content`). 그 앞의 테스트와 빌드 단계는 통과 |
+| `verify-macos` | 첫 시도는 러너를 받지 못해 취소됨. 다시 실행에서 실패, 9분 50초 | "Full verification" 단계 안의 링크 검사. 그 앞의 테스트와 빌드는 통과했고 브라우저 검사는 시작하지 않음 |
+
+두 작업의 로그에 같은 줄이 찍혔습니다. Actions 실행은 [51769122759](https://github.com/revenantonthemission/obsidian-custom-publish/actions/runs/51769122759)입니다.
+
+```text
+link-sweep: /posts/post-with-transclusion/index.html -> /posts/this-post-does-not-exist has no emitted target
+link-sweep: /posts/simple-post/index.html -> /posts/this-post-does-not-exist has no emitted target
+link-sweep: 2 undeclared broken link(s) and 0 stale declaration(s) across 40 pages
+error: recipe `verify-content` failed on line 104 with exit code 1
+```
+
+이 결함은 Rust 테스트, 단위 테스트, 속성 테스트, 사이트 빌드를 모두 지나가고 링크 검사에서만 걸립니다. 한 줄을 넣었는데 두 쪽이 걸린 것은 이 글을 다른 글이 통째로 끼워 넣기 때문입니다. 이 줄을 되돌린 커밋은 `c9da7cc`입니다. 되돌린 뒤의 실행 결과는 PR 12의 검사 기록에 남습니다.
+
+Actions에서 일으켜 보지 않은 결함도 있습니다. 테스트를 깨뜨리는 코드 변경과, 묶인 파일을 건드리는 변경입니다. 앞의 것은 테스트 명령이 실패하면 레시피가 그 줄에서 멈춘다는 점에 기대고 있습니다. 뒤의 것과 같은 대조가 Node 버전 차이로 실패하는 것은 2026-12-22에 봤습니다.
+
+### 다른 Node에서 멈추는가
+
+Node 22.24.0이 깔린 Linux 컨테이너에서 가드를 불렀습니다.
+
+| 호출 | 결과 |
+| --- | --- |
+| `just verify-node --strict` | `check-node-version: ERROR: node 22.24.0 is running, but .node-version pins 24.14.0. …`를 찍고 종료 코드 1 |
+| `VERIFY_NODE_MISMATCH=warn`을 주고 `--overridable` | 같은 내용을 WARNING으로 찍고 계속함. 끝에 "this run is not a verdict" |
+| 위와 같고 `CI=true` | 다시 ERROR, 종료 코드 1 |
+
+Actions의 러너는 `.node-version`에 적힌 Node를 받으므로, 이 실패를 Actions에서 일으켜 보지는 않았습니다.
+
+### 아직 재지 않은 것
+
+- Mac에서 `just verify`를 돌린 결과와 걸린 시간.
+- 포크에서 온 PR. 토큰이 읽기 전용이고 비밀이 없으므로 같은 결과여야 하지만, 실제 포크 PR로 본 적은 없습니다.
 
 ## 아직 판정에 들어가지 않은 것
 
 - **HIG 검사 묶음.** GitHub의 macOS 러너에서 네 번 돌려 네 번 모두 실패했습니다(2026-12-22). 러너의 성능 수치와 WebKit 시간 초과가 원인이라 러너에서는 판정하지 않습니다. Mac의 야간 검증에 넣을지는 소유자가 정합니다. 그 전까지는 묶인 화면을 바꾼 PR에서 사람이 Mac에서 `just verify-hig`를 돌립니다.
 - **야간 발행 경로.** Jenkins의 Verify 단계는 Rust, 단위, 속성 테스트만 돕니다. 이 문서의 판정과 별개이고, `Jenkinsfile`은 이 레시피를 부르지 않습니다.
-- **필수 검사와 브랜치 규칙.** 판정이 안정적으로 통과하는 것을 본 뒤에 켭니다. 지금은 검사가 실패해도 병합이 막히지 않습니다.
+- **필수 검사와 브랜치 규칙.** 아직 켜지 않았습니다. 지금은 검사가 실패해도 병합이 막히지 않습니다. 반복 실행에서 테스트 판정은 흔들리지 않았지만, macOS 작업은 9번 가운데 3번 러너를 받지 못해 취소됐습니다([실측 기록](#실측-기록)). `verify-macos`를 필수 검사로 걸면 그런 때에는 다시 실행해 통과한 뒤에야 병합할 수 있습니다. 켜기 전에 셋 가운데 하나를 고릅니다. 손으로 다시 실행하는 절차를 그대로 둡니다. 또는 다른 macOS 러너 이미지에서 E2E가 도는지 시험합니다. 또는 취소된 작업을 자동으로 다시 실행하는 워크플로를 둡니다(쓰기 권한을 가진 워크플로가 하나 늘어납니다). 규칙은 소유자가 켭니다.
