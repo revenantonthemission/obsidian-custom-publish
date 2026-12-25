@@ -28,3 +28,5 @@ First instance.
 ## Duplicate Heading
 
 Second instance.
+
+A deliberately dead link: [gone](/posts/this-post-does-not-exist).
