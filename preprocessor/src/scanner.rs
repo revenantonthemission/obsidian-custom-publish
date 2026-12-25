@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
 use crate::walker::{skipped_link_warning, walk_markdown};
@@ -197,6 +198,12 @@ pub struct ScanOutcome {
     pub index: VaultIndex,
     /// Links the walker skipped in either folder, NOTES first, each sorted.
     pub skipped_links: Vec<PathBuf>,
+    /// One warning line for each note that was hidden from some line to its
+    /// end, because a comment in it never closes or has no agreed end
+    /// (`comments::Reason`). In the order the notes were read. The caller
+    /// prints the ones of the scan it publishes from, so the line numbers are
+    /// those of the files as a stamping run leaves them.
+    pub hidden_rest_warnings: Vec<String>,
     /// Notes found under PAGES after the skip rules (0 = the folder is empty).
     pub page_count: usize,
 }
@@ -245,9 +252,14 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .filter(|n| n.post.source == NoteSource::Pages)
         .count();
+    let hidden_rest_warnings: Vec<String> = notes_read
+        .iter()
+        .filter_map(|n| n.hidden_rest.clone())
+        .collect();
     Ok(ScanOutcome {
         index: build_index(notes_read),
         skipped_links,
+        hidden_rest_warnings,
         page_count,
     })
 }
@@ -283,6 +295,10 @@ fn read_note(
         .collect();
 
     let slug = slugify(&filename);
+    // Hidden text leaves here, before anything is derived from the note: the
+    // body, embeds, search index, previews and links all read what is kept.
+    let (content, notice) = without_comments(&content);
+    let hidden_rest = notice.map(|notice| hidden_rest_warning(path, notice.line, notice.reason));
     let (frontmatter, body) = parse_frontmatter(&content);
 
     // The walker yields canonical paths, so they match git's canonical keys.
@@ -313,7 +329,27 @@ fn read_note(
         post,
         headings,
         blocks,
+        hidden_rest,
     })
+}
+
+/// The note with Obsidian and HTML comments removed from its body. The
+/// frontmatter is kept byte for byte. The notice, if the rest of the note was
+/// hidden, carries the line in the file.
+fn without_comments(content: &str) -> (String, Option<Notice>) {
+    let body_start = match frontmatter_range(content) {
+        Some(range) => range.end + 4, // past the closing "\n---"
+        None => 0,
+    };
+    let (frontmatter, body) = content.split_at(body_start);
+    let stripped = strip(body);
+    // The body starts on the line that ends the frontmatter.
+    let lines_before = frontmatter.matches('\n').count();
+    let notice = stripped.notice.map(|notice| Notice {
+        line: notice.line + lines_before,
+        ..notice
+    });
+    (format!("{frontmatter}{}", stripped.text), notice)
 }
 
 /// One scanned note with the fragments extracted from its body.
@@ -321,6 +357,8 @@ struct ScannedNote {
     post: PostMeta,
     headings: Vec<String>,
     blocks: HashMap<String, String>,
+    /// The warning line, when the note was hidden from some line to its end.
+    hidden_rest: Option<String>,
 }
 
 /// Sort notes into the fixed scan order (slug, source, path) and build the

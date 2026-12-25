@@ -5,14 +5,12 @@ use std::sync::Mutex;
 use regex::Regex;
 
 use crate::catalog::EntryKind;
+use crate::comments::strip_comments;
 use crate::syntax::{
     BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, TRANSCLUSION_RE, WIKILINK_RE,
     frontmatter_range,
 };
 use crate::types::VaultIndex;
-
-/// Matches Obsidian comments: `%%inline%%` or block `%%\n...\n%%`.
-static INLINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"%%(.+?)%%").unwrap());
 
 /// Escape HTML special characters to prevent XSS.
 fn html_escape(s: &str) -> String {
@@ -237,6 +235,8 @@ pub fn transform_note(
     let slug = &index.posts[post_idx].slug;
     let is_hub = index.posts[post_idx].is_hub;
     let content = strip_frontmatter(raw);
+    // The scan already removed comments (`scanner::read_note`). Callers that
+    // build an index by hand, as tests do, still get them removed here.
     let content = strip_comments(&content);
     let (content, mut images) = convert_image_embeds(&content, assets.url);
     let content = resolve_transclusions(&content, index);
@@ -263,57 +263,6 @@ pub fn strip_frontmatter(content: &str) -> String {
         Some(range) => content[range.end + 4..].to_string(),
         None => content.to_string(),
     }
-}
-
-/// Strip Obsidian comments (`%%...%%`) from content.
-///
-/// Handles both inline comments (`some %%hidden%% text`) and block comments
-/// (a `%%` line starts a multi-line comment that ends at the next `%%` line).
-/// Skips fenced code blocks so that Mermaid directives (`%%{init}%%`) and
-/// Mermaid comments (`%% ...`) are preserved.
-fn strip_comments(content: &str) -> String {
-    // First: strip block comments (%%\n...\n%%)
-    let mut result = String::with_capacity(content.len());
-    let mut in_block_comment = false;
-    let mut in_fence = false;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-
-        // Track fenced code blocks — don't strip comments inside them
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        }
-
-        if in_fence {
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        }
-
-        if trimmed == "%%" {
-            in_block_comment = !in_block_comment;
-            continue;
-        }
-        if in_block_comment {
-            continue;
-        }
-        result.push_str(line);
-        result.push('\n');
-    }
-
-    // Preserve original trailing-newline behavior
-    if !content.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
-    }
-
-    // Then: strip inline comments (%%hidden%%) — only outside fenced blocks
-    transform_outside_fences(&result, |line| {
-        INLINE_COMMENT_RE.replace_all(line, "").to_string()
-    })
 }
 
 /// Recognize the maximal prefix of markers in one highlight body.

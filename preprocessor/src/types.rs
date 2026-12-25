@@ -47,6 +47,8 @@ pub struct PostMeta {
     /// never searches above it (BR1.6; NFR5.2).
     #[serde(skip)]
     pub source_root: PathBuf,
+    /// The note as read: frontmatter and body, composed to NFC, with Obsidian
+    /// and HTML comments already removed from the body (`comments.rs`).
     pub raw_content: String,
 }
 

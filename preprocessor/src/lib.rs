@@ -1,5 +1,7 @@
 pub mod boundary;
 pub mod catalog;
+pub mod code;
+pub mod comments;
 pub mod d2;
 pub mod hub_dates;
 pub mod linker;

@@ -56,7 +56,8 @@ fn main() -> anyhow::Result<()> {
         PagesFolder::Present(path) => Some(path.as_path()),
     };
 
-    let mut catalog = scan_and_check(&cli.vault, &folders.notes, pages_root, true)?;
+    let (mut catalog, mut hidden_rest) =
+        scan_and_check(&cli.vault, &folders.notes, pages_root, true)?;
 
     if cli.stamp_published {
         // Stamping walks NOTES only and writes only files the walker yielded
@@ -67,8 +68,16 @@ fn main() -> anyhow::Result<()> {
         println!("Stamped {count} posts with published date");
         if count > 0 {
             // Silent rescan: skipped links were reported by the first scan.
-            catalog = scan_and_check(&cli.vault, &folders.notes, pages_root, false)?;
+            (catalog, hidden_rest) = scan_and_check(&cli.vault, &folders.notes, pages_root, false)?;
         }
+    }
+
+    // Notes that were cut short at a comment with no agreed end. Printed for
+    // the scan that is published, so each line number is the one in the file
+    // as stamping left it. The run goes on: the hidden part stays unpublished
+    // and the note's author fixes the comment.
+    for warning in &hidden_rest {
+        eprintln!("{warning}");
     }
 
     println!("Writing output to {:?}", cli.output);
@@ -100,13 +109,15 @@ fn main() -> anyhow::Result<()> {
 /// Scan both folders and build the catalog. Every catalog finding is reported
 /// in one sorted batch and exits 1 before anything is stamped or written
 /// (BR2.7). `first` marks the first scan: only it reports skipped links and
-/// the empty-pages notice, so a stamping run never repeats them.
+/// the empty-pages notice, so a stamping run never repeats them. The second
+/// value holds the warnings for notes whose rest was hidden; the caller
+/// prints them.
 fn scan_and_check(
     shown_vault: &Path,
     notes: &Path,
     pages_root: Option<&Path>,
     first: bool,
-) -> anyhow::Result<PublicationCatalog> {
+) -> anyhow::Result<(PublicationCatalog, Vec<String>)> {
     println!("Scanning vault: {shown_vault:?}");
     let scan = scan_sources(notes, pages_root, first)?;
     println!(
@@ -123,8 +134,9 @@ fn scan_and_check(
         eprintln!("{}", pages_empty_notice(path));
     }
 
+    let hidden_rest = scan.hidden_rest_warnings;
     match PublicationCatalog::build(scan.index) {
-        Ok(catalog) => Ok(catalog),
+        Ok(catalog) => Ok((catalog, hidden_rest)),
         Err(diags) => {
             report_diagnostics(&diags);
             std::process::exit(1);
