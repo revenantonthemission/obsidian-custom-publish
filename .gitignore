@@ -39,19 +39,24 @@ fixtures/vault/Pages/attachment/*.png
 /output/pdf/
 /tmp/pdfs/
 
-# AI harnesses, their workspace records and local configuration are
-# machine-local tooling state, not project source.
+# AI tools' settings, workspace records and personal instruction files are
+# machine-local state, not project source: whatever a rule needs must work
+# with any tool, so it lives in the tracked instructions instead. Those are
+# AGENTS.md, harness/ and the one-line entry files CLAUDE.md and GEMINI.md
+# (harness/adapters/README.md). ops/verify/check-harness.mjs fails the build
+# if a file from this list is ever committed.
 /.aidlc/
 /.claude/
 /.opencode/
 /.codex/
 /.cursor/
+/.gemini/
 /.kiro/
 /aidlc/
 /.mcp.json
 /opencode.json
-/CLAUDE.md
-/AGENTS.md
+AGENTS.override.md
+CLAUDE.local.md
 
 # BEGIN AI-DLC:gitignore
 # AI-DLC: local working files

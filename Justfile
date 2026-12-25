@@ -84,11 +84,18 @@ verify-node *flags:
 verify-install:
     cd {{site_dir}} && rm -rf .generated && npm ci
 
+# AGENTS.md is the one set of rules; CLAUDE.md and GEMINI.md only import it;
+# no tool's own settings or instruction files are committed (harness/README.md).
+#
+# The working instructions read the same for every AI tool and model.
+verify-harness:
+    node ops/verify/check-harness.mjs
+
 # Runs on Linux and macOS.
 #
 # Rust tests, fixture preprocess, unit and property tests, site build (no browser).
-verify-fast: (verify-node "--overridable")
-    node --test ops/verify/check-node-version.test.mjs ops/watch/check-published-build.test.mjs ops/watch/ping-heartbeat.test.mjs
+verify-fast: (verify-node "--overridable") verify-harness
+    node --test ops/verify/check-node-version.test.mjs ops/verify/check-harness.test.mjs ops/watch/check-published-build.test.mjs ops/watch/ping-heartbeat.test.mjs
     cargo build --release --locked --manifest-path preprocessor/Cargo.toml
     cargo test --release --locked --manifest-path preprocessor/Cargo.toml
     ./preprocessor/target/release/obsidian-press ./fixtures/vault/Notes {{content}} --pages ./fixtures/vault/Pages

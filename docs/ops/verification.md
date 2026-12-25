@@ -14,7 +14,8 @@
 | --- | --- | --- |
 | `just verify-node` | 실행 중인 Node가 `.node-version`과 같은지 | 어디서나 |
 | `just verify-install` | (검사 아님) 사이트 의존성을 잠금 파일대로 새로 설치 | 새 클론, CI |
-| `just verify-fast` | 운영 스크립트(`ops/verify/`, `ops/watch/`)의 테스트, Rust 테스트, 픽스처 볼트 전처리, 단위 테스트, 속성 테스트, 사이트 빌드. 브라우저 없음 | Linux, macOS |
+| `just verify-harness` | 작업 지침이 어떤 AI 도구에서도 같게 읽히는지: `AGENTS.md` 한 벌, 도구 전용 파일은 불러오는 한 줄뿐, 도구 전용 설정과 하위 지침 파일 없음, 지침에 도구나 모델 이름 없음 ([harness/README.md](../../harness/README.md)) | 어디서나 |
+| `just verify-fast` | 위의 지침 검사, 운영 스크립트(`ops/verify/`, `ops/watch/`)의 테스트, Rust 테스트, 픽스처 볼트 전처리, 단위 테스트, 속성 테스트, 사이트 빌드. 브라우저 없음 | Linux, macOS |
 | `just verify-content` | 빌드 결과의 내부 링크가 모두 실제 파일로 이어지는지 | Linux, macOS |
 | `just verify` | 위 전부에 더해 교차 단위 no-JS 검사와 E2E 묶음 | macOS |
 | `just verify-hig` | HIG 브라우저 검사 묶음 (약 1,350개, 20분쯤) | Mac (판정에는 아직 안 들어감) |
@@ -123,6 +124,7 @@ GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 �
 | 보이는 것 | 뜻 | 할 일 |
 | --- | --- | --- |
 | `check-node-version: ERROR: node … is running` | Node가 `.node-version`과 다름 | 적힌 버전으로 바꿈 |
+| `check-harness: …` | 작업 지침이 한 도구에만 다르게 읽히게 됨: 한 줄 파일에 다른 내용, 도구 전용 설정이나 하위 지침 파일, 지침 속의 도구나 모델 이름, 끊긴 링크 | 줄마다 적힌 대로 고침. 규칙은 `AGENTS.md`나 `harness/`로 옮김 |
 | `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름 | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
 | `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 판정 |
 | `link-sweep: … has no emitted target`, `N undeclared broken link(s)` | 빌드 결과에 끊긴 내부 링크 | 링크나 파일 이름을 고침. 일부러 둔 것이면 `site/scripts/crossunit/known-broken-links.json`에 선언 |
