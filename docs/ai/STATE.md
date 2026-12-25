@@ -64,5 +64,6 @@
 | Mac의 서비스 구성과 복구 순서 | [docs/ops/mac-mini-restore.md](../ops/mac-mini-restore.md) |
 | 지표, 로그, 알림 규칙 | [docs/ops/observability-setup.md](../ops/observability-setup.md) |
 | Mac 밖에서 보는 감시, 경보가 울렸을 때 할 일, 경보 훈련 | [docs/ops/monitoring.md](../ops/monitoring.md) |
+| 보안 점검 항목과 결과, 비밀을 두는 규칙 | [docs/ops/security-check.md](../ops/security-check.md) |
 | 수동 접근성 검토 방법 | [docs/ops/accessibility-review-template.md](../ops/accessibility-review-template.md) |
 | 사이트의 안정 명령과 배포 경계 | [site/README.md](../../site/README.md) |
