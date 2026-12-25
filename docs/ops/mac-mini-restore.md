@@ -136,7 +136,7 @@ chmod 600 /opt/homebrew/etc/alloy/config.alloy
 
 2. `/opt/homebrew/etc/alloy/config.alloy`의 `<LOKI_URL>`, `<LOKI_USER>`, `<PROM_URL>`, `<PROM_USER>`를 스택 화면의 값으로 바꿉니다.
 3. `alloy fmt -w <설정 파일>`과 `alloy validate <설정 파일>`로 확인하고 `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/sh.brew.alloy.plist`로 켭니다. 설정을 바꾼 뒤에는 `launchctl kickstart -k gui/$UID/sh.brew.alloy`로 다시 시작합니다.
-4. Grafana Explore에서 `up`과 `{job="obsidian-blog"}`가 보이는지 확인합니다. 알림 규칙과 Slack 연결은 Grafana 쪽에 남아 있습니다. 자세한 내용은 [observability-setup.md](observability-setup.md)에 있습니다.
+4. Grafana Explore에서 기간을 **Last 1 hour**로 두고 `up`과 `{job="obsidian-blog"}`가 보이는지 확인합니다. 블로그는 방문 기록을 남기지 않아 로그는 Alloy를 켠 순간에 몰려 있고, 기간이 좁으면 비어 보입니다. Alloy가 처음 켜질 때 읽은 옛 줄도 그 시각으로 찍힙니다. 알림 규칙과 Slack 연결은 Grafana 쪽에 남아 있습니다. 자세한 내용은 [observability-setup.md](observability-setup.md)에 있습니다.
 
 Jenkins는 첫 실행 때 초기 관리자 비밀번호를 로그에 적습니다. 견본은 Jenkins 로그를 끝에서부터 읽어 그 줄을 보내지 않습니다. 이 설정을 빼지 않습니다. 로그 파일을 지웠다가 launchd가 새로 만들면 다른 계정도 읽을 수 있는 권한(644)이 되므로 600으로 되돌립니다.
 
