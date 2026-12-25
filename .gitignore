@@ -22,6 +22,11 @@ fixtures/vault/Notes/attachment/*.png
 fixtures/vault/Pages/attachment/*.png
 !fixtures/vault/Pages/attachment/portrait.png
 
+# The app's own settings and trash, written when a fixture folder is opened as
+# a vault to compare a note with what Obsidian shows.
+fixtures/vault/**/.obsidian/
+fixtures/vault/**/.trash/
+
 # Written by Puppeteer's postinstall during `npm ci`, not authored here.
 .puppeteer-config.json
 

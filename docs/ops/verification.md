@@ -22,6 +22,8 @@
 
 `just verify`가 병합 판정의 전체입니다. `just verify-fast`는 그 가운데 브라우저가 필요 없는 부분입니다.
 
+단위 테스트에는 옵시디언 문법 계약의 판정이 들어 있습니다. 시험 글(`fixtures/vault/Syntax/`)을 실제 전처리기로 발행하고 사이트의 렌더러로 그려, 문법마다 Obsidian과 같게 나오는지 봅니다. 숨긴 글(주석)이 어느 산출물에도 실리지 않는지, 전처리기와 사이트의 렌더러가 코드를 같게 읽는지도 여기서 봅니다. 이 검사들은 먼저 빌드해 둔 전처리기(`preprocessor/target/release/obsidian-press`)를 쓰고, 없으면 실패합니다. 표와 일하는 법은 [docs/authoring/obsidian-syntax.md](../authoring/obsidian-syntax.md)에 있습니다.
+
 ### 레시피가 덮어쓰는 것
 
 모든 레시피는 픽스처 볼트(`fixtures/vault/`)만 읽습니다. 실제 볼트는 읽지 않고, 발행일을 써 넣지도 않고, 배포하지도 않습니다. 다만 생성물은 덮어씁니다.
