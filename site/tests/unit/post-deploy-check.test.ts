@@ -111,6 +111,59 @@ describe('post-deploy-check', () => {
     expect(results.filter((r) => r.origin === 'public')).toHaveLength(3);
   });
 
+  /** Both origins healthy, except that `failing` decides which calls drop. */
+  function siteWith(failing: (url: string, call: number) => boolean) {
+    const calls = new Map<string, number>();
+    const fetchImpl = vi.fn(async (url) => {
+      const target = String(url);
+      const call = (calls.get(target) ?? 0) + 1;
+      calls.set(target, call);
+      if (failing(target, call)) throw new Error('network down');
+      if (target.endsWith('/tags') && !target.endsWith('/writing/tags')) {
+        return response(301, { location: '/writing/tags', 'cache-control': 'no-cache' });
+      }
+      return response(200, {}, '<a href="/posts/sample">Sample</a>');
+    });
+    return { calls, fetchImpl };
+  }
+
+  it('rides out a brief outage on the front page and on a post', async () => {
+    const { fetchImpl } = siteWith(
+      (url, call) =>
+        (url === 'https://public/' || url === 'https://public/posts/sample') && call <= 2
+    );
+    const results = await runChecks({
+      fetchImpl,
+      localOrigin: 'http://local',
+      publicOrigin: 'https://public',
+      retries: 2,
+      retryDelayMs: 0,
+    });
+    expect(results.filter((r) => !r.ok)).toEqual([]);
+    expect(
+      results.filter((r) => r.origin === 'public' && r.check !== 'H3').map((r) => r.attempts)
+    ).toEqual([3, 3]);
+  });
+
+  it('still fails a lasting outage without retrying every check in turn', async () => {
+    const { calls, fetchImpl } = siteWith((url) => url.startsWith('https://public'));
+    const results = await runChecks({
+      fetchImpl,
+      localOrigin: 'http://local',
+      publicOrigin: 'https://public',
+      retries: 2,
+      retryDelayMs: 0,
+    });
+    expect(results.filter((r) => !r.ok).map((r) => `${r.check}:${r.origin}`)).toEqual([
+      'H1:public',
+      'H2:public',
+      'H3:public',
+    ]);
+    expect(calls.get('https://public/')).toBe(3);
+    expect(calls.get('https://public/posts/sample')).toBe(1);
+    expect(calls.get('https://public/tags')).toBe(1);
+  });
+
   it('finds a post on the writing index when the homepage has no post link', async () => {
     const fetchImpl = vi.fn(async (url) => {
       const target = String(url);
