@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 
 use crate::syntax::TRANSCLUSION_RE;
-use crate::transform::{strip_frontmatter, transform_outside_fences};
+use crate::transform::{masked_body, transform_outside_fences};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex};
 
 /// Publication scope of a posts-folder note's `visibility` value.
@@ -336,7 +336,10 @@ fn clash_pair(
 
 /// BR2.5–BR2.6: no published body (posts, site pages, and notes that failed
 /// classification) embeds the retired note or a site page. The retired note's
-/// own body is not checked: it is never published. Fenced code is skipped.
+/// own body is not checked: it is never published. An embed written inside
+/// code is text and is skipped. The body is read the way the transform reads
+/// it (`transform::masked_body`), so the check sees every embed that the
+/// transform would bring in.
 fn check_embeds(
     index: &VaultIndex,
     kinds: &[Option<EntryKind>],
@@ -356,13 +359,15 @@ fn check_embeds(
         if *kind == Some(EntryKind::RetiredHomepage) {
             continue;
         }
-        let body = strip_frontmatter(&note.raw_content);
+        let (mask, body) = masked_body(&note.raw_content);
         transform_outside_fences(&body, |line| {
             for caps in TRANSCLUSION_RE.captures_iter(line) {
-                let Some(target) = protected.get(caps[1].trim()) else {
+                let name = mask.restore(caps[1].trim());
+                let Some(target) = protected.get(name.as_str()) else {
                     continue;
                 };
-                diags.push(embed_diagnostic(note, *target, &caps));
+                let matched = mask.restore(&caps[0]);
+                diags.push(embed_diagnostic(note, *target, &caps, &matched));
             }
             line.to_string()
         });
@@ -373,8 +378,8 @@ fn embed_diagnostic(
     note: &PostMeta,
     target: EntryKind,
     caps: &regex::Captures<'_>,
+    matched: &str,
 ) -> PublicationDiagnostic {
-    let matched = &caps[0];
     let form = if caps.get(2).is_some() {
         2
     } else if caps.get(3).is_some() {

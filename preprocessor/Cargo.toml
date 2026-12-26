@@ -15,6 +15,7 @@ chrono = "0.4"
 tempfile = "3"
 unicode-normalization = "0.1"
 lindera = { version = "2", features = ["embed-ko-dic"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 
 [profile.release]
 lto = true

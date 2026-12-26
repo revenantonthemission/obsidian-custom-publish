@@ -5,14 +5,13 @@ use std::sync::Mutex;
 use regex::Regex;
 
 use crate::catalog::EntryKind;
+use crate::code::CodeMask;
+use crate::comments::strip_comments;
 use crate::syntax::{
     BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, TRANSCLUSION_RE, WIKILINK_RE,
     frontmatter_range,
 };
 use crate::types::VaultIndex;
-
-/// Matches Obsidian comments: `%%inline%%` or block `%%\n...\n%%`.
-static INLINE_COMMENT_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"%%(.+?)%%").unwrap());
 
 /// Escape HTML special characters to prevent XSS.
 fn html_escape(s: &str) -> String {
@@ -236,25 +235,49 @@ pub fn transform_note(
     let raw = &index.posts[post_idx].raw_content;
     let slug = &index.posts[post_idx].slug;
     let is_hub = index.posts[post_idx].is_hub;
-    let content = strip_frontmatter(raw);
-    let content = strip_comments(&content);
-    let (content, mut images) = convert_image_embeds(&content, assets.url);
-    let content = resolve_transclusions(&content, index);
-    let (content, markdown_images) = convert_markdown_images(&content, assets.url);
+    // The passes below find Obsidian syntax with patterns. They run over the
+    // body with its code taken out, so what is written inside code stays as
+    // written, and the code comes back at the end.
+    let (mut mask, content) = masked_body(raw);
+    let (content, mut images) = convert_image_embeds(&content, assets.url, &mask);
+    let content = resolve_transclusions(&content, index, &mut mask);
+    let (content, markdown_images) = convert_markdown_images(&content, assets.url, &mask);
     images.extend(markdown_images);
     images.sort();
     images.dedup();
-    let content = convert_wikilinks(&content, index, kinds);
+    let content = convert_wikilinks(&content, index, kinds, &mask);
     let content = if is_hub {
         crate::hub_dates::augment_hub_child_links(&content, index)
     } else {
         content
     };
     let content = inject_block_anchors(&content);
-    let content = convert_highlights(&content);
-    let content = convert_callouts(&content);
-    let content = render_diagram_blocks(&content, slug, assets);
+    let content = convert_highlights(&content, &mask);
+    let content = convert_callouts(&content, &mask);
+    let content = render_diagram_blocks(&content, slug, assets, &mask);
+    let content = mask.restore(&content);
     (content, images)
+}
+
+/// A note's body as the passes read it: no frontmatter, no hidden text, and
+/// its code taken out (`CodeMask`). Every pass that looks for Obsidian syntax
+/// in a body starts here, the link graph and the embed check of the catalog
+/// included, so all of them agree on what is code.
+///
+/// A pass no longer finds its syntax inside code. What it does with a match
+/// is what it did before: text that it takes from a match to look up, to
+/// escape or to write into a tag is restored first (`CodeMask::restore`) and
+/// handled as written. So a mark never stands inside a tag that a pass
+/// writes, where the code would come back as markup; it stands only where
+/// the note's own text stood.
+pub(crate) fn masked_body(raw: &str) -> (CodeMask, String) {
+    let body = strip_frontmatter(raw);
+    // The scan already removed comments (`scanner::read_note`). Callers that
+    // build an index by hand, as tests do, still get them removed here.
+    let body = strip_comments(&body);
+    let mut mask = CodeMask::default();
+    let body = mask.hide(&body);
+    (mask, body)
 }
 
 /// Remove YAML frontmatter delimited by `---`.
@@ -263,57 +286,6 @@ pub fn strip_frontmatter(content: &str) -> String {
         Some(range) => content[range.end + 4..].to_string(),
         None => content.to_string(),
     }
-}
-
-/// Strip Obsidian comments (`%%...%%`) from content.
-///
-/// Handles both inline comments (`some %%hidden%% text`) and block comments
-/// (a `%%` line starts a multi-line comment that ends at the next `%%` line).
-/// Skips fenced code blocks so that Mermaid directives (`%%{init}%%`) and
-/// Mermaid comments (`%% ...`) are preserved.
-fn strip_comments(content: &str) -> String {
-    // First: strip block comments (%%\n...\n%%)
-    let mut result = String::with_capacity(content.len());
-    let mut in_block_comment = false;
-    let mut in_fence = false;
-
-    for line in content.lines() {
-        let trimmed = line.trim();
-
-        // Track fenced code blocks — don't strip comments inside them
-        if trimmed.starts_with("```") {
-            in_fence = !in_fence;
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        }
-
-        if in_fence {
-            result.push_str(line);
-            result.push('\n');
-            continue;
-        }
-
-        if trimmed == "%%" {
-            in_block_comment = !in_block_comment;
-            continue;
-        }
-        if in_block_comment {
-            continue;
-        }
-        result.push_str(line);
-        result.push('\n');
-    }
-
-    // Preserve original trailing-newline behavior
-    if !content.ends_with('\n') && result.ends_with('\n') {
-        result.pop();
-    }
-
-    // Then: strip inline comments (%%hidden%%) — only outside fenced blocks
-    transform_outside_fences(&result, |line| {
-        INLINE_COMMENT_RE.replace_all(line, "").to_string()
-    })
 }
 
 /// Recognize the maximal prefix of markers in one highlight body.
@@ -403,7 +375,10 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
 /// stripped by `recognize_highlight_body`; a marker-only body emits its
 /// original source text literal (BR3.5). The body is not escaped on this
 /// path (C4, NFR5.3).
-fn convert_highlights(content: &str) -> String {
+///
+/// A `==` inside code is not a delimiter. Code inside a highlight is part of
+/// its body and is escaped with it.
+fn convert_highlights(content: &str, mask: &CodeMask) -> String {
     scan_highlight_spans(content, |body: &str| {
         let (stripped, class) = recognize_highlight_body(body);
         if stripped.is_empty() {
@@ -413,7 +388,10 @@ fn convert_highlights(content: &str) -> String {
         let class_attr = class
             .map(|c| format!(r#" class="{}""#, c.as_str()))
             .unwrap_or_default();
-        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
+        format!(
+            r#"<mark{class_attr}>{}</mark>"#,
+            html_escape(&mask.restore(&stripped))
+        )
     })
 }
 
@@ -511,21 +489,20 @@ fn inject_block_anchors(content: &str) -> String {
 /// OUTPUT (NFR-design R-major; security-design §4 step 1).
 ///
 /// Returns `(transformed_content, list_of_referenced_image_filenames)`.
-fn convert_image_embeds(content: &str, url: &str) -> (String, Vec<String>) {
+fn convert_image_embeds(content: &str, url: &str, mask: &CodeMask) -> (String, Vec<String>) {
     let mut images = Vec::new();
     let result = transform_outside_fences(content, |line| {
         IMAGE_EMBED_RE
             .replace_all(line, |caps: &regex::Captures| {
-                let Some(filename) = Path::new(&caps[1]).file_name().and_then(|n| n.to_str())
-                else {
+                // The file name and the caption go into attributes.
+                let target = mask.restore(&caps[1]);
+                let Some(filename) = Path::new(&target).file_name().and_then(|n| n.to_str()) else {
                     return caps[0].to_string();
                 };
                 images.push(filename.to_string());
                 let src = format!("{url}/{}", html_escape(filename));
-                let suffix = caps
-                    .get(3)
-                    .map(|m| m.as_str().trim())
-                    .filter(|s| !s.is_empty());
+                let suffix = caps.get(3).map(|m| mask.restore(m.as_str()));
+                let suffix = suffix.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
                 match suffix {
                     Some(value) => match IMAGE_SIZE_RE.captures(value) {
@@ -560,13 +537,14 @@ fn convert_image_embeds(content: &str, url: &str) -> (String, Vec<String>) {
 ///
 /// Runs after transclusion resolution so images inside transcluded notes are
 /// rewritten too.
-fn convert_markdown_images(content: &str, url: &str) -> (String, Vec<String>) {
+fn convert_markdown_images(content: &str, url: &str, mask: &CodeMask) -> (String, Vec<String>) {
     let mut images = Vec::new();
     let result = transform_outside_fences(content, |line| {
         MARKDOWN_IMAGE_RE
             .replace_all(line, |caps: &regex::Captures| {
                 let alt = &caps[1];
-                let src = &caps[2];
+                // The source names a file to copy.
+                let src = &mask.restore(&caps[2]);
                 if is_external_image_src(src) {
                     return caps[0].to_string();
                 }
@@ -615,40 +593,50 @@ fn markdown_asset_url(url: &str, filename: &str) -> String {
 /// Note: `convert_image_embeds` must run BEFORE this function in the pipeline,
 /// so image embeds (`![[file.png]]`) are already converted to `<img>` tags
 /// and won't match TRANSCLUSION_RE.
-fn resolve_transclusions(content: &str, index: &VaultIndex) -> String {
+///
+/// The text brought in has its code taken out by the same `mask` as the note
+/// that embeds it, so the later passes leave that code alone too. For a whole
+/// note and for a section the code is read from the embedded note as a whole,
+/// not from the piece brought in. A block is one line and is read on its own.
+fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask) -> String {
     transform_outside_fences(content, |line| {
         TRANSCLUSION_RE
             .replace_all(line, |caps: &regex::Captures| {
-                let name = caps[1].trim();
+                // `shown` is the match as it stands in the line; the name and
+                // the heading that are looked up are the text as written.
+                let name_shown = caps[1].trim();
+                let name = mask.restore(name_shown);
+                let name = name.as_str();
                 let block_id = caps.get(2).map(|m| m.as_str());
-                let heading = caps.get(3).map(|m| m.as_str().trim());
+                let heading_shown = caps.get(3).map(|m| m.as_str().trim());
 
                 if let Some(block_id) = block_id {
                     // Block transclusion: inline the specific paragraph
                     if let Some(blocks) = index.block_map.get(name)
                         && let Some(text) = blocks.get(block_id)
                     {
-                        return text.clone();
+                        return mask.hide(text);
                     }
-                    format!("{name}#^{block_id}")
-                } else if let Some(heading) = heading {
+                    format!("{name_shown}#^{block_id}")
+                } else if let Some(heading_shown) = heading_shown {
                     // Heading transclusion: inline content under a specific heading
+                    let heading = mask.restore(heading_shown);
                     if let Some(&target_idx) = index.name_map.get(name) {
                         let target_content = &index.posts[target_idx].raw_content;
-                        let body = strip_frontmatter(target_content);
-                        extract_heading_section(&body, heading).unwrap_or_else(|| {
+                        let body = mask.hide(&strip_frontmatter(target_content));
+                        heading_section(&body, &heading, mask).unwrap_or_else(|| {
                             eprintln!("warning: heading '{heading}' not found in '{name}'");
-                            format!("{name}#{heading}")
+                            format!("{name_shown}#{heading_shown}")
                         })
                     } else {
-                        format!("{name}#{heading}")
+                        format!("{name_shown}#{heading_shown}")
                     }
                 } else if let Some(&target_idx) = index.name_map.get(name) {
                     // Full-note transclusion
                     let target_content = &index.posts[target_idx].raw_content;
-                    strip_frontmatter(target_content)
+                    mask.hide(&strip_frontmatter(target_content))
                 } else {
-                    name.to_string()
+                    name_shown.to_string()
                 }
             })
             .to_string()
@@ -657,7 +645,18 @@ fn resolve_transclusions(content: &str, index: &VaultIndex) -> String {
 
 /// Extract the section under a heading: everything from the heading line (inclusive)
 /// to the next heading of the same or higher level (exclusive).
+///
+/// A line of code that starts with `#`, a comment in a shell script for one,
+/// is not a heading: it neither starts a section nor ends one.
 pub fn extract_heading_section(content: &str, heading: &str) -> Option<String> {
+    let mut mask = CodeMask::default();
+    let content = mask.hide(content);
+    heading_section(&content, heading, &mask).map(|section| mask.restore(&section))
+}
+
+/// `extract_heading_section` over a text whose code `mask` has taken out.
+/// The section is returned as it stands in that text, its code still out.
+fn heading_section(content: &str, heading: &str, mask: &CodeMask) -> Option<String> {
     let mut found = false;
     let mut level = 0;
     let mut section_lines = Vec::new();
@@ -665,7 +664,7 @@ pub fn extract_heading_section(content: &str, heading: &str) -> Option<String> {
     for line in content.lines() {
         if let Some(caps) = crate::syntax::HEADING_RE.captures(line) {
             let hashes = caps[1].len();
-            let text = caps[2].trim();
+            let text = mask.restore(caps[2].trim());
 
             if !found {
                 // Look for the matching heading (case-insensitive)
@@ -698,20 +697,33 @@ pub fn extract_heading_section(content: &str, heading: &str) -> Option<String> {
 ///   longer exist on `/`; the alias, if any, is the link text (BR3.2);
 /// - site page → plain text, alias or target name, with no anchor (BR3.3);
 /// - unresolved → plain text, as before.
-fn convert_wikilinks(content: &str, index: &VaultIndex, kinds: Option<&[EntryKind]>) -> String {
+fn convert_wikilinks(
+    content: &str,
+    index: &VaultIndex,
+    kinds: Option<&[EntryKind]>,
+    mask: &CodeMask,
+) -> String {
     let kind_of = |idx: usize| kinds.map_or(EntryKind::Post, |k| k[idx]);
     transform_outside_fences(content, |line| {
         WIKILINK_RE
             .replace_all(line, |caps: &regex::Captures| {
-                let target_name = caps[1].trim();
-                let heading_raw = caps.get(2).map(|m| m.as_str().trim());
-                let alias = caps.get(3).map(|m| m.as_str().trim());
+                // A link that is made is made from the text as written. A
+                // link that is not made leaves its text as it stands in the
+                // line (`shown`).
+                let target_shown = caps[1].trim();
+                let target_name = mask.restore(target_shown);
+                let target_name = target_name.as_str();
+                let heading_raw = caps.get(2).map(|m| mask.restore(m.as_str().trim()));
+                let heading_raw = heading_raw.as_deref();
+                let alias_shown = caps.get(3).map(|m| m.as_str().trim());
+                let alias = alias_shown.map(|alias| mask.restore(alias));
+                let alias = alias.as_deref();
 
                 let Some(&target_idx) = index.name_map.get(target_name) else {
-                    return alias.unwrap_or(target_name).to_string();
+                    return alias_shown.unwrap_or(target_shown).to_string();
                 };
                 match kind_of(target_idx) {
-                    EntryKind::SitePage => alias.unwrap_or(target_name).to_string(),
+                    EntryKind::SitePage => alias_shown.unwrap_or(target_shown).to_string(),
                     EntryKind::RetiredHomepage => {
                         format!(
                             r#"<a href="/">{}</a>"#,
@@ -739,8 +751,9 @@ fn post_link(
 
     // Determine fragment: block reference (^id) or heading reference
     let (fragment, is_block_ref) = match heading_raw {
-        // Block reference — use as-is, no slugification needed
-        Some(h) if h.starts_with('^') => (Some(format!("#{h}")), true),
+        // Block reference: no slugification needed. It goes into `href`,
+        // so it is escaped like any other text written into a tag.
+        Some(h) if h.starts_with('^') => (Some(format!("#{}", html_escape(h))), true),
         Some(h) => {
             // Heading reference — slugify and validate
             let h_slug = crate::scanner::slugify_heading(h);
@@ -786,7 +799,10 @@ fn post_link(
 /// <p>Content line</p>
 /// </div>
 /// ```
-fn convert_callouts(content: &str) -> String {
+///
+/// The title is written into an HTML block, where Markdown is not read, so
+/// code in a title shows as the text it is, backticks included.
+fn convert_callouts(content: &str, mask: &CodeMask) -> String {
     let callout_start = &*CALLOUT_START_RE;
     let mut result = Vec::new();
     let mut lines = content.lines().peekable();
@@ -795,7 +811,7 @@ fn convert_callouts(content: &str) -> String {
         if let Some(caps) = callout_start.captures(line) {
             let callout_type = caps[1].to_lowercase();
             let collapse_marker = caps.get(2).map(|m| m.as_str());
-            let title = caps[3].trim().to_string();
+            let title = mask.restore(caps[3].trim());
             let body = collect_callout_body(&mut lines);
 
             match collapse_marker {
@@ -907,8 +923,16 @@ const MERMAID_THEMES: ThemePair = ThemePair {
 /// Mermaid and Typst ignore the format specifier. Rendered files go to
 /// `assets.dir` and their URLs use `assets.url`, so a site page's diagrams
 /// live under `assets/pages/` like its images.
-fn render_diagram_blocks(content: &str, slug: &str, assets: &AssetTarget<'_>) -> String {
-    render_diagram_blocks_with(content, slug, assets, render_diagram_fence)
+///
+/// A diagram fence shown inside another code block, as an example of how to
+/// write one, is code and is not rendered: `mask` has taken it out.
+fn render_diagram_blocks(
+    content: &str,
+    slug: &str,
+    assets: &AssetTarget<'_>,
+    mask: &CodeMask,
+) -> String {
+    render_diagram_blocks_with(content, slug, assets, mask, render_diagram_fence)
 }
 
 /// Render diagram fences, with the renderer of one fence injected so the
@@ -917,6 +941,7 @@ fn render_diagram_blocks_with<F>(
     content: &str,
     slug: &str,
     assets: &AssetTarget<'_>,
+    mask: &CodeMask,
     mut render: F,
 ) -> String
 where
@@ -927,13 +952,15 @@ where
     FENCE_RE
         .replace_all(content, |caps: &regex::Captures| {
             let lang = &caps[1];
-            // caps[2] = the info string; caps[3] = diagram source
-            let Some(info) = parse_fence_info(&caps[2]) else {
+            // caps[2] = the info string; caps[3] = diagram source. The
+            // caption goes into HTML and the source to the renderer, so both
+            // are read as written.
+            let Some(info) = parse_fence_info(&mask.restore(&caps[2])) else {
                 // An info string the preprocessor does not own: the fence stays
                 // the code block it was.
                 return caps[0].to_string();
             };
-            let source = &caps[3];
+            let source = &mask.restore(&caps[3]);
             counter += 1;
 
             let rendered = render(lang, source, info.format.as_deref(), counter, slug, assets);
@@ -1245,21 +1272,199 @@ mod tests {
         url: POST_ASSET_URL,
     };
 
+    /// The highlight pass over a text that holds no code.
+    fn convert_highlights(content: &str) -> String {
+        super::convert_highlights(content, &CodeMask::default())
+    }
+
+    /// A mask that holds one piece of code, and the mark that stands for it.
+    /// The code closes an attribute and opens a tag, which is what it would
+    /// do if it came back inside one.
+    fn hidden_code() -> (CodeMask, String) {
+        let mut mask = CodeMask::default();
+        let mark = mask.hide("`\"><script>`");
+        assert_eq!(mark.chars().count(), 3, "one mark: {mark:?}");
+        (mask, mark)
+    }
+
+    const CODE_AS_TEXT: &str = "`&quot;&gt;&lt;script&gt;`";
+
+    /// An index of one post titled `Target`, with the slug `target`.
+    fn index_with_target() -> VaultIndex {
+        let post = crate::types::PostMeta {
+            slug: "target".to_string(),
+            title: "Target".to_string(),
+            file_path: std::path::PathBuf::from("vault/Target.md"),
+            tags: vec![],
+            created: None,
+            published: None,
+            updated: None,
+            is_hub: false,
+            hub_parent: None,
+            description: None,
+            visibility: None,
+            source: crate::types::NoteSource::Notes,
+            source_root: std::path::PathBuf::from("vault"),
+            raw_content: String::new(),
+        };
+        VaultIndex {
+            posts: vec![post],
+            slug_map: [("target".to_string(), 0)].into(),
+            name_map: [("Target".to_string(), 0)].into(),
+            heading_map: [("Target".to_string(), Vec::new())].into(),
+            block_map: [("Target".to_string(), Default::default())].into(),
+        }
+    }
+
+    // A pass may match text that holds code: a caption, an alias, a title.
+    // What it writes into a tag is that text as written, escaped, never the
+    // mark, so the code cannot come back as markup.
+
+    #[test]
+    fn test_code_in_an_image_caption_is_escaped_into_the_alt_text() {
+        let (mask, mark) = hidden_code();
+        let (content, _) =
+            convert_image_embeds(&format!("![[a.png|{mark}]]"), POST_ASSET_URL, &mask);
+        assert_eq!(
+            mask.restore(&content),
+            format!(r#"<img src="/assets/a.png" alt="{CODE_AS_TEXT}" />"#)
+        );
+    }
+
+    #[test]
+    fn test_code_in_an_image_name_is_escaped_into_the_source() {
+        let (mask, mark) = hidden_code();
+        let (content, images) =
+            convert_image_embeds(&format!("![[a{mark}.png]]"), POST_ASSET_URL, &mask);
+        assert_eq!(
+            mask.restore(&content),
+            format!(r#"<img src="/assets/a{CODE_AS_TEXT}.png" alt="" />"#)
+        );
+        assert_eq!(images, ["a`\"><script>`.png"]);
+    }
+
+    #[test]
+    fn test_code_in_a_link_is_escaped_into_the_anchor() {
+        let (mask, mark) = hidden_code();
+        let index = index_with_target();
+        let content = convert_wikilinks(
+            &format!("[[Target|{mark}]] and [[Target#^{mark}]]"),
+            &index,
+            None,
+            &mask,
+        );
+        assert_eq!(
+            mask.restore(&content),
+            format!(
+                r#"<a href="/posts/target">{CODE_AS_TEXT}</a> and <a href="/posts/target#^{CODE_AS_TEXT}">Target</a>"#
+            )
+        );
+    }
+
+    #[test]
+    fn test_a_link_that_is_not_made_leaves_its_text_where_it_stood() {
+        let (mask, mark) = hidden_code();
+        let index = index_with_target();
+        let content = convert_wikilinks(&format!("[[Missing|see {mark}]]"), &index, None, &mask);
+        assert_eq!(content, format!("see {mark}"));
+    }
+
+    #[test]
+    fn test_code_in_a_highlight_is_escaped_with_its_body() {
+        let (mask, mark) = hidden_code();
+        let content = super::convert_highlights(&format!("==see {mark}=="), &mask);
+        assert_eq!(
+            mask.restore(&content),
+            format!("<mark>see {CODE_AS_TEXT}</mark>")
+        );
+    }
+
+    #[test]
+    fn test_code_in_a_callout_title_is_escaped_into_the_title() {
+        let (mask, mark) = hidden_code();
+        for (opener, title_tag) in [
+            ("> [!note]", "div"),
+            ("> [!note]-", "summary"),
+            ("> [!note]+", "summary"),
+        ] {
+            let content = convert_callouts(&format!("{opener} see {mark}\n> body {mark}"), &mask);
+            let content = mask.restore(&content);
+            assert!(
+                content.contains(&format!(
+                    r#"<{title_tag} class="callout-title">see {CODE_AS_TEXT}</{title_tag}>"#
+                )),
+                "{opener}: {content}"
+            );
+            // The body is Markdown again, after a blank line: the code is
+            // back where the note had it.
+            assert!(
+                content.contains("\n\nbody `\"><script>`\n\n"),
+                "{opener}: {content}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_code_in_a_diagram_caption_is_escaped_into_the_caption() {
+        // A fence line that holds a backtick is not a fence to the parser, so
+        // the code span in it is taken out. The pattern here still reads the
+        // line as a diagram fence.
+        let mut mask = CodeMask::default();
+        let content = mask.hide("```d2 caption=\"`<b>`\"\nA -> B\n```\n");
+        assert!(content.contains(MARK), "the span left: {content:?}");
+        let result = render_diagram_blocks_with(&content, "my-slug", &INLINE, &mask, mock_render);
+        let result = mask.restore(&result);
+        assert!(
+            result.contains("<figcaption>`&lt;b&gt;`</figcaption>"),
+            "{result}"
+        );
+        assert!(!result.contains("<b>"), "{result}");
+    }
+
+    /// The character a mask opens its marks with.
+    const MARK: char = '\u{FDD0}';
+
+    #[test]
+    fn test_a_diagram_fence_shown_inside_a_code_block_is_not_rendered() {
+        let text = "````md\n```d2\nA -> B\n```\n````\n\n~~~\n```mermaid\ngraph TD\n```\n~~~\n\n```d2\nC -> D\n```\n";
+        let mut mask = CodeMask::default();
+        let content = mask.hide(text);
+        let mut rendered = Vec::new();
+        let result = render_diagram_blocks_with(
+            &content,
+            "my-slug",
+            &INLINE,
+            &mask,
+            |lang, source, _f, _c, _slug, _a| {
+                rendered.push(format!("{lang}: {source}"));
+                "<svg></svg>".to_string()
+            },
+        );
+        assert_eq!(rendered, ["d2: C -> D\n"]);
+        assert_eq!(
+            mask.restore(&result),
+            "````md\n```d2\nA -> B\n```\n````\n\n~~~\n```mermaid\ngraph TD\n```\n~~~\n\n<svg></svg>\n"
+        );
+    }
+
     #[test]
     fn test_page_namespace_rewrites_embeds_and_markdown_images() {
-        let (embeds, embedded) = convert_image_embeds("![[a b.png|200]]", PAGE_ASSET_URL);
+        let (embeds, embedded) =
+            convert_image_embeds("![[a b.png|200]]", PAGE_ASSET_URL, &CodeMask::default());
         assert_eq!(
             embeds,
             r#"<img src="/assets/pages/a b.png" alt="" width="200" />"#
         );
         assert_eq!(embedded, vec!["a b.png".to_string()]);
-        let (markdown, _) = convert_markdown_images("![x](p.png)", PAGE_ASSET_URL);
+        let (markdown, _) =
+            convert_markdown_images("![x](p.png)", PAGE_ASSET_URL, &CodeMask::default());
         assert_eq!(markdown, "![x](/assets/pages/p.png)");
     }
 
     #[test]
     fn test_image_embed_with_dot_dot_keeps_the_file_name_only() {
-        let (content, images) = convert_image_embeds("![[../../x.png]]", POST_ASSET_URL);
+        let (content, images) =
+            convert_image_embeds("![[../../x.png]]", POST_ASSET_URL, &CodeMask::default());
         assert_eq!(content, r#"<img src="/assets/x.png" alt="" />"#);
         assert_eq!(images, vec!["x.png".to_string()]);
     }
@@ -1269,6 +1474,7 @@ mod tests {
         let (content, _) = convert_image_embeds(
             "![[figure.png|그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다.]]",
             POST_ASSET_URL,
+            &CodeMask::default(),
         );
         assert_eq!(
             content,
@@ -1353,6 +1559,7 @@ mod tests {
         let (content, images) = convert_markdown_images(
             "![Caption](figure.png)\n![Titled](../attachment/photo.jpg \"Title\")",
             POST_ASSET_URL,
+            &CodeMask::default(),
         );
         assert_eq!(
             content,
@@ -1367,7 +1574,8 @@ mod tests {
     #[test]
     fn test_convert_markdown_images_leaves_external_sources_alone() {
         let input = "![External](https://example.com/image.png)";
-        let (content, images) = convert_markdown_images(input, POST_ASSET_URL);
+        let (content, images) =
+            convert_markdown_images(input, POST_ASSET_URL, &CodeMask::default());
         assert_eq!(content, input);
         assert!(images.is_empty());
     }
@@ -1463,7 +1671,13 @@ mod tests {
     #[test]
     fn test_diagram_caption_wraps_the_rendered_diagram_in_a_figure() {
         let content = "```d2 caption=\"그림 1. 요청 흐름.\"\nClient -> Server\n```\n";
-        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            &CodeMask::default(),
+            mock_render,
+        );
         assert!(
             result.contains(r#"<figure class="image-figure diagram-figure">"#),
             "Expected a figure wrapper, got: {result}"
@@ -1477,7 +1691,13 @@ mod tests {
     #[test]
     fn test_diagram_without_a_caption_stays_a_bare_diagram() {
         let content = "```d2\nClient -> Server\n```\n";
-        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            &CodeMask::default(),
+            mock_render,
+        );
         assert!(
             !result.contains("<figure"),
             "Expected no figure wrapper, got: {result}"
@@ -1491,7 +1711,13 @@ mod tests {
     #[test]
     fn test_diagram_caption_is_html_escaped() {
         let content = "```d2 caption='그림 3. <b>굵게</b> & \"인용\".'\nClient -> Server\n```\n";
-        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            &CodeMask::default(),
+            mock_render,
+        );
         assert!(
             !result.contains("<b>"),
             "Expected the tags to be escaped, got: {result}"
@@ -1516,6 +1742,7 @@ mod tests {
             content,
             "my-slug",
             &INLINE,
+            &CodeMask::default(),
             |_lang, source, _f, _c, _slug, _a| format!("```d2\n{source}```"),
         );
         assert!(
@@ -1531,7 +1758,13 @@ mod tests {
     #[test]
     fn test_a_fence_with_a_foreign_info_string_stays_a_code_block() {
         let content = "```d2 title=\"diagram.svg\"\nClient -> Server\n```\n";
-        let result = render_diagram_blocks_with(content, "my-slug", &INLINE, mock_render);
+        let result = render_diagram_blocks_with(
+            content,
+            "my-slug",
+            &INLINE,
+            &CodeMask::default(),
+            mock_render,
+        );
         assert_eq!(result, content);
     }
 
@@ -1543,6 +1776,7 @@ mod tests {
             content,
             "my-slug",
             &INLINE,
+            &CodeMask::default(),
             |_lang, source, format, _c, _slug, _a| {
                 seen = format.map(|word| word.to_string());
                 source.to_string()

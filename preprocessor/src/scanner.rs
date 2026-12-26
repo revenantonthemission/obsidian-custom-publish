@@ -6,6 +6,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::code::CodeMask;
+use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
 use crate::walker::{skipped_link_warning, walk_markdown};
@@ -71,13 +73,17 @@ pub fn slugify_heading(heading: &str) -> String {
 
 /// Extract all headings from markdown content and return their slugs.
 /// Handles duplicate headings by appending -1, -2, etc. (matching rehype-slug).
-fn extract_headings(content: &str) -> Vec<String> {
+///
+/// `content` is a body whose code `mask` has taken out, so a line of code
+/// that starts with `#` is not counted. The slug is made from the heading as
+/// written, code in it included.
+fn extract_headings(content: &str, mask: &CodeMask) -> Vec<String> {
     let mut slugs = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
 
     for cap in HEADING_RE.captures_iter(content) {
-        let raw = cap[2].trim();
-        let base_slug = slugify_heading(raw);
+        let raw = mask.restore(cap[2].trim());
+        let base_slug = slugify_heading(&raw);
         let count = counts.entry(base_slug.clone()).or_insert(0);
         let slug = if *count == 0 {
             base_slug.clone()
@@ -93,12 +99,16 @@ fn extract_headings(content: &str) -> Vec<String> {
 
 /// Extract block ID annotations (`^block-id`) from markdown content.
 /// Returns a map of block_id -> the line text (without the `^block-id` suffix).
-fn extract_blocks(content: &str) -> HashMap<String, String> {
+///
+/// `content` is a body whose code `mask` has taken out, so `^word` at the
+/// end of a line of code names no block. The text kept is the line as
+/// written.
+fn extract_blocks(content: &str, mask: &CodeMask) -> HashMap<String, String> {
     let mut blocks = HashMap::new();
     for line in content.lines() {
         if let Some(cap) = BLOCK_ID_RE.captures(line) {
             let block_id = cap[1].to_string();
-            let text = BLOCK_ID_RE.replace(line, "").trim().to_string();
+            let text = mask.restore(BLOCK_ID_RE.replace(line, "").trim());
             blocks.insert(block_id, text);
         }
     }
@@ -197,6 +207,12 @@ pub struct ScanOutcome {
     pub index: VaultIndex,
     /// Links the walker skipped in either folder, NOTES first, each sorted.
     pub skipped_links: Vec<PathBuf>,
+    /// One warning line for each note that was hidden from some line to its
+    /// end, because a comment in it never closes or has no agreed end
+    /// (`comments::Reason`). In the order the notes were read. The caller
+    /// prints the ones of the scan it publishes from, so the line numbers are
+    /// those of the files as a stamping run leaves them.
+    pub hidden_rest_warnings: Vec<String>,
     /// Notes found under PAGES after the skip rules (0 = the folder is empty).
     pub page_count: usize,
 }
@@ -245,9 +261,14 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .filter(|n| n.post.source == NoteSource::Pages)
         .count();
+    let hidden_rest_warnings: Vec<String> = notes_read
+        .iter()
+        .filter_map(|n| n.hidden_rest.clone())
+        .collect();
     Ok(ScanOutcome {
         index: build_index(notes_read),
         skipped_links,
+        hidden_rest_warnings,
         page_count,
     })
 }
@@ -283,15 +304,22 @@ fn read_note(
         .collect();
 
     let slug = slugify(&filename);
+    // Hidden text leaves here, before anything is derived from the note: the
+    // body, embeds, search index, previews and links all read what is kept.
+    let (content, notice) = without_comments(&content);
+    let hidden_rest = notice.map(|notice| hidden_rest_warning(path, notice.line, notice.reason));
     let (frontmatter, body) = parse_frontmatter(&content);
 
     // The walker yields canonical paths, so they match git's canonical keys.
     let updated = git_dates.get(path).cloned();
     let created = frontmatter.created.or_else(|| file_created_date(path));
 
-    // Extract headings and blocks during the scan to avoid re-parsing.
-    let headings = extract_headings(body);
-    let blocks = extract_blocks(body);
+    // Extract headings and blocks during the scan to avoid re-parsing. They
+    // are looked for outside code.
+    let mut mask = CodeMask::default();
+    let outside_code = mask.hide(body);
+    let headings = extract_headings(&outside_code, &mask);
+    let blocks = extract_blocks(&outside_code, &mask);
 
     let post = PostMeta {
         slug,
@@ -313,7 +341,27 @@ fn read_note(
         post,
         headings,
         blocks,
+        hidden_rest,
     })
+}
+
+/// The note with Obsidian and HTML comments removed from its body. The
+/// frontmatter is kept byte for byte. The notice, if the rest of the note was
+/// hidden, carries the line in the file.
+fn without_comments(content: &str) -> (String, Option<Notice>) {
+    let body_start = match frontmatter_range(content) {
+        Some(range) => range.end + 4, // past the closing "\n---"
+        None => 0,
+    };
+    let (frontmatter, body) = content.split_at(body_start);
+    let stripped = strip(body);
+    // The body starts on the line that ends the frontmatter.
+    let lines_before = frontmatter.matches('\n').count();
+    let notice = stripped.notice.map(|notice| Notice {
+        line: notice.line + lines_before,
+        ..notice
+    });
+    (format!("{frontmatter}{}", stripped.text), notice)
 }
 
 /// One scanned note with the fragments extracted from its body.
@@ -321,6 +369,8 @@ struct ScannedNote {
     post: PostMeta,
     headings: Vec<String>,
     blocks: HashMap<String, String>,
+    /// The warning line, when the note was hidden from some line to its end.
+    hidden_rest: Option<String>,
 }
 
 /// Sort notes into the fixed scan order (slug, source, path) and build the
