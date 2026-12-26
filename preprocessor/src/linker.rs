@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use crate::links::{Local, inline_links, local};
 use crate::syntax::{WIKILINK_RE, frontmatter_range};
@@ -15,12 +15,17 @@ use crate::types::{GraphEdge, GraphJson, GraphNode, Link, LinkGraph, VaultIndex}
 /// is text and does not count: the body is read the way the transform reads
 /// it (`transform::masked_body`). A link to a place in the note itself
 /// (`[[#Heading]]`) names no other note and does not count.
+///
+/// A note's backlinks come in the order of the slugs, each once. They are
+/// written to the note's metadata and shown on its page in this order, so
+/// the order has to be the same on every run (BR5.6): a hash set gives its
+/// members in an order of its own each time.
 pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
     let wikilink_re = &*WIKILINK_RE;
     let n = index.posts.len();
 
     let mut forward_links: Vec<Vec<Link>> = vec![Vec::new(); n];
-    let mut backlink_sets: Vec<HashSet<String>> = vec![HashSet::new(); n];
+    let mut backlink_sets: Vec<BTreeSet<String>> = vec![BTreeSet::new(); n];
 
     for (i, post) in index.posts.iter().enumerate() {
         let frontmatter =

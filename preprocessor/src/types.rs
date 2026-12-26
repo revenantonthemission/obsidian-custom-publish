@@ -147,7 +147,8 @@ pub struct Link {
 pub struct LinkGraph {
     /// Per-post forward links (indexed same as VaultIndex.posts)
     pub forward_links: Vec<Vec<Link>>,
-    /// Per-post backlink slugs (indexed same as VaultIndex.posts)
+    /// Per-post backlink slugs (indexed same as VaultIndex.posts), each once,
+    /// in the order of the slugs
     pub backlinks: Vec<Vec<String>>,
 }
 

@@ -498,6 +498,55 @@ fn stale_artifacts_removed_and_rerun_is_byte_identical() {
     );
 }
 
+/// BR5.6: what a note's metadata lists does not change from run to run.
+/// Eight notes link to one note and all nine share a tag, so the note has
+/// more backlinks than a lucky order explains, and every note is equally
+/// related to more notes than the list of related notes holds. Both lists
+/// were once read out of a hash set, in an order of its own on every run:
+/// the related notes came out as a different five each time.
+#[test]
+fn backlinks_and_related_posts_are_the_same_on_every_run() {
+    let tmp = TempDir::new().unwrap();
+    let notes = tmp.path().join("Notes");
+    let note = |body: &str| format!("---\ntags:\n  - t\npublished: 2024-01-01\n---\n{body}\n");
+    put(&notes, "Target.md", &note("대상 글."));
+    // Written in an order that is not the order of the slugs.
+    for name in ["E", "B", "H", "A", "G", "D", "C", "F"] {
+        put(&notes, &format!("{name}.md"), &note("[[Target]]을 봅니다."));
+    }
+    let catalog = catalog_of(&notes, None);
+
+    let first = TempDir::new().unwrap();
+    write_output(&catalog, first.path()).unwrap();
+
+    let slugs = |meta: &serde_json::Value, key: &str| -> Vec<String> {
+        meta[key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slug| slug.as_str().unwrap().to_string())
+            .collect()
+    };
+    // Backlinks in the order of the slugs.
+    let target = json(first.path(), "meta/target.json");
+    assert_eq!(
+        slugs(&target, "backlinks"),
+        ["a", "b", "c", "d", "e", "f", "g", "h"]
+    );
+    // The eight are equally related to the target (a shared tag and a link
+    // each): the first five by slug are listed.
+    assert_eq!(slugs(&target, "related_posts"), ["a", "b", "c", "d", "e"]);
+    // The better score still comes first: the note `h` links to, then the
+    // notes that only share its tag, by slug.
+    let h = json(first.path(), "meta/h.json");
+    assert_eq!(slugs(&h, "related_posts"), ["target", "a", "b", "c", "d"]);
+
+    // A second run into an empty folder writes the same bytes.
+    let second = TempDir::new().unwrap();
+    write_output(&catalog_of(&notes, None), second.path()).unwrap();
+    assert_eq!(snapshot(first.path()), snapshot(second.path()));
+}
+
 // ----------------------------------------------------------- properties
 
 /// Rebuild an index from notes in the given order, keeping that order.
