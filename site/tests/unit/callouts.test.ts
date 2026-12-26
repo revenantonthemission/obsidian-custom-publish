@@ -92,7 +92,7 @@ describe('the parser decides what belongs to a callout', () => {
       await render('> [!note] 알림 제목\n> 알림 내용\n이어 쓴 줄의 `<b>코드</b>` 예요.\n')
     ).toBe(
       `<div class="callout callout-note">${title('알림 제목')}` +
-        '<p>알림 내용이어 쓴 줄의 <code>&#x3C;b>코드&#x3C;/b></code> 예요.</p></div>'
+        '<p>알림 내용<br>이어 쓴 줄의 <code>&#x3C;b>코드&#x3C;/b></code> 예요.</p></div>'
     );
   });
 
@@ -162,7 +162,7 @@ describe('a title is inline Markdown', () => {
 describe('[!type] written as text is not a callout', () => {
   test('an escaped bracket', async () => {
     expect(await render('> \\[!note] 글자\n> 내용\n')).toBe(
-      '<blockquote><p>[!note] 글자내용</p></blockquote>'
+      '<blockquote><p>[!note] 글자<br>내용</p></blockquote>'
     );
   });
 
@@ -174,7 +174,7 @@ describe('[!type] written as text is not a callout', () => {
 
   test('not on the first line of the quote', async () => {
     expect(await render('> 첫 줄\n> [!note] 둘째 줄\n')).toBe(
-      '<blockquote><p>첫 줄[!note] 둘째 줄</p></blockquote>'
+      '<blockquote><p>첫 줄<br>[!note] 둘째 줄</p></blockquote>'
     );
   });
 

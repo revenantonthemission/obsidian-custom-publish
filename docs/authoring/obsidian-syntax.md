@@ -928,12 +928,12 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 
 | 구분 | 가짓수 | 옵시디언과 같음 | 아직 다름 |
 | --- | ---: | ---: | ---: |
-| 옵시디언 공식 문법 | 215 | 195 | 20 |
-| 옵시디언 설정에 따라 달라지는 것 | 1 | 0 | 1 |
+| 옵시디언 공식 문법 | 217 | 197 | 20 |
+| 옵시디언 설정에 따라 달라지는 것 | 4 | 4 | 0 |
 | 공개 사이트의 처리를 정해야 하는 것 | 28 | 20 | 8 |
 | 사이트가 더한 것 | 3 | 0 | 3 |
 | 커뮤니티 플러그인 문법 | 6 | 6 | 0 |
-| 합계 | 253 | 221 | 32 |
+| 합계 | 258 | 227 | 31 |
 
 ### 아직 다른 것: 옵시디언 공식 문법 (20)
 
@@ -960,12 +960,6 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | o02 | 다이어그램 | mermaid 노드를 노트로 잇기 \(internal\-link\) (판정 밖) | 다이어그램은 그려지지만 노드가 링크가 아닙니다. |
 | [p07](../../fixtures/vault/Syntax/p07.md) | HTML | HTML 블록 안의 위키링크, 형광펜, 임베드도 풀지 않음 (도움말 밖) | HTML 블록 안의 위키링크는 링크가, 형광펜은 형광펜이 되고, 그림 임베드는 `![](주소)`라는 글자로 보입니다. 전처리기가 HTML 블록 안의 줄도 바꾸기 때문입니다. |
 
-### 아직 다른 것: 옵시디언 설정에 따라 달라지는 것 (1)
-
-| 번호 | 갈래 | 문법 | 지금 사이트에서는 |
-| --- | --- | --- | --- |
-| [a03](../../fixtures/vault/Syntax/a03.md) | 문단 | 엔터 한 번 줄바꿈 \(엄격한 줄바꿈 꺼짐이 기본\) | 두 줄이 공백 하나로 이어져 한 줄이 됩니다. |
-
 ### 아직 다른 것: 공개 사이트의 처리를 정해야 하는 것 (8)
 
 | 번호 | 갈래 | 문법 | 지금 사이트에서는 |
@@ -987,11 +981,11 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | [t01](../../fixtures/vault/Syntax/t01.md) | 사이트 확장 | "용어 / : 뜻" 은 옵시디언에서 그냥 글 | 정의 목록(`<dl>`)으로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 | [t02](../../fixtures/vault/Syntax/t02.md) | 사이트 확장 | \*\[약어\]: 풀이 는 옵시디언에서 그냥 글 | 약어 풀이(`<abbr>`)로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 
-### 옵시디언과 같은 것 (221)
+### 옵시디언과 같은 것 (227)
 
 | 갈래 | 문법 |
 | --- | --- |
-| 문단 (3) | [a01](../../fixtures/vault/Syntax/a01.md) 빈 줄로 문단 나누기<br>[a02](../../fixtures/vault/Syntax/a02.md) 줄 끝 공백 두 칸 줄바꿈<br>[a04](../../fixtures/vault/Syntax/a04.md) \<br\>과 \&nbsp; |
+| 문단 (9) | [a01](../../fixtures/vault/Syntax/a01.md) 빈 줄로 문단 나누기<br>[a02](../../fixtures/vault/Syntax/a02.md) 줄 끝 공백 두 칸 줄바꿈<br>[a03](../../fixtures/vault/Syntax/a03.md) 엔터 한 번 줄바꿈 \(엄격한 줄바꿈 꺼짐이 기본\)<br>[a04](../../fixtures/vault/Syntax/a04.md) \<br\>과 \&nbsp;<br>[a05](../../fixtures/vault/Syntax/a05.md) 목록 항목에 이어 쓴 줄의 엔터 한 번 줄바꿈<br>[a06](../../fixtures/vault/Syntax/a06.md) 인용문 안의 엔터 한 번 줄바꿈<br>[a07](../../fixtures/vault/Syntax/a07.md) 굵은 글씨와 링크의 글 안의 엔터 한 번 줄바꿈<br>[a08](../../fixtures/vault/Syntax/a08.md) 줄 끝 공백 두 칸과 줄 끝 백슬래시는 줄을 한 번만 바꾼다<br>[a09](../../fixtures/vault/Syntax/a09.md) 코드 블록, 인라인 코드, HTML 블록, 수식 블록 안의 줄 끝은 줄바꿈이 아니다 (도움말 밖) |
 | 제목 (2) | [b01](../../fixtures/vault/Syntax/b01.md) \# \~ \#\#\#\#\#\# 제목<br>[b02](../../fixtures/vault/Syntax/b02.md) 밑줄식 제목 \(\=\=\=, \-\-\-\) |
 | 강조 (13) | [c01](../../fixtures/vault/Syntax/c01.md) 굵게 \*\* 와 \_\_<br>[c02](../../fixtures/vault/Syntax/c02.md) 기울임 \* 와 \_<br>[c03](../../fixtures/vault/Syntax/c03.md) 취소선 \~\~<br>[c04](../../fixtures/vault/Syntax/c04.md) 형광 \=\=<br>[c05](../../fixtures/vault/Syntax/c05.md) 굵게 안의 기울임<br>[c06](../../fixtures/vault/Syntax/c06.md) 굵고 기울임 \*\*\*<br>[c07](../../fixtures/vault/Syntax/c07.md) 역슬래시로 문법 끄기<br>[c08](../../fixtures/vault/Syntax/c08.md) 형광 색 \(\=\=🔴글\=\=\)<br>[c09](../../fixtures/vault/Syntax/c09.md) 한글 조사에 붙은 굵게<br>[c10](../../fixtures/vault/Syntax/c10.md) 형광 안의 굵게<br>[c11](../../fixtures/vault/Syntax/c11.md) 물결 하나는 취소선이 아님<br>[c13](../../fixtures/vault/Syntax/c13.md) 한글 조사에 붙은 기울임<br>[c14](../../fixtures/vault/Syntax/c14.md) 형광 안의 코드에 든 \<, \& |
 | 링크 (39) | [d01](../../fixtures/vault/Syntax/d01.md) 위키링크 \[\[노트\]\]<br>[d02](../../fixtures/vault/Syntax/d02.md) 표시 이름 \[\[노트\|이름\]\]<br>[d03](../../fixtures/vault/Syntax/d03.md) 제목으로 \[\[노트\#제목\]\]<br>[d04](../../fixtures/vault/Syntax/d04.md) 하위 제목 사슬 \[\[노트\#제목\#하위\]\]<br>[d05](../../fixtures/vault/Syntax/d05.md) 같은 글의 제목 \[\[\#제목\]\]<br>[d06](../../fixtures/vault/Syntax/d06.md) 블록으로 \[\[노트\#\^id\]\]<br>[d07](../../fixtures/vault/Syntax/d07.md) 같은 글의 블록 \[\[\#\^id\]\]<br>[d08](../../fixtures/vault/Syntax/d08.md) 확장자를 붙인 \[\[노트\.md\]\]<br>[d09](../../fixtures/vault/Syntax/d09.md) 폴더 경로 \[\[폴더/노트\]\]<br>[d10](../../fixtures/vault/Syntax/d10.md) 대소문자가 다른 \[\[노트\]\]<br>[d11](../../fixtures/vault/Syntax/d11.md) 마크다운식 내부 링크 \[글\]\(노트\.md\)<br>[d12](../../fixtures/vault/Syntax/d12.md) 마크다운식 내부 링크와 제목<br>[d13](../../fixtures/vault/Syntax/d13.md) 꺾쇠로 감싼 경로 \[글\]\(\<노트\.md\>\)<br>[d14](../../fixtures/vault/Syntax/d14.md) 바깥 링크<br>[d15](../../fixtures/vault/Syntax/d15.md) 주소만 쓴 링크<br>[d16](../../fixtures/vault/Syntax/d16.md) 꺾쇠 자동 링크<br>[d17](../../fixtures/vault/Syntax/d17.md) 없는 노트로 가는 링크 (발행을 멈춤)<br>[d19](../../fixtures/vault/Syntax/d19.md) 표 안의 위키링크 \(\\\| 로 이름\)<br>[d20](../../fixtures/vault/Syntax/d20.md) 한글 이름 노트<br>[d21](../../fixtures/vault/Syntax/d21.md) 자모가 풀린\(NFD\) 파일 이름<br>[d22](../../fixtures/vault/Syntax/d22.md) 참조식 링크 \[글\]\[ref\]<br>[d24](../../fixtures/vault/Syntax/d24.md) 인라인 코드 안의 \[\[ \]\]는 그대로<br>[d25](../../fixtures/vault/Syntax/d25.md) \`\`\` 코드 블록 안의 \[\[ \]\]는 그대로<br>[d26](../../fixtures/vault/Syntax/d26.md) \~\~\~ 코드 블록 안의 \[\[ \]\]는 그대로<br>[d27](../../fixtures/vault/Syntax/d27.md) 백틱 4개 블록 안의 \`\`\` 와 \[\[ \]\]<br>[d28](../../fixtures/vault/Syntax/d28.md) 목록 안 들여쓴 코드 블록의 \[\[ \]\]<br>[d29](../../fixtures/vault/Syntax/d29.md) 이름에 \# 이 든 표시 \[\[노트\#제목\|이름\]\]<br>[d30](../../fixtures/vault/Syntax/d30.md) 하위 제목으로 바로 \[\[노트\#하위\]\]<br>[d31](../../fixtures/vault/Syntax/d31.md) 코드 안의 \[\[ \]\]는 링크로 세지 않음<br>[d32](../../fixtures/vault/Syntax/d32.md) 수식 안의 \[\[ \]\]는 수식의 일부<br>[d33](../../fixtures/vault/Syntax/d33.md) 공개되지 않은 노트로 가는 \[글\]\(노트\.md\) (발행을 멈춤)<br>[d34](../../fixtures/vault/Syntax/d34.md) 확장자 없는 마크다운식 링크 \[글\]\(노트\)<br>[d35](../../fixtures/vault/Syntax/d35.md) 마크다운식 링크의 블록 \[글\]\(노트\.md\#\^id\)<br>[d36](../../fixtures/vault/Syntax/d36.md) 같은 글의 제목으로 가는 마크다운식 링크 \[글\]\(\#제목\)<br>[d37](../../fixtures/vault/Syntax/d37.md) 마크다운식 링크도 백링크와 그래프에 셈<br>[d38](../../fixtures/vault/Syntax/d38.md) 임베드된 글 안의 \[\[\#제목\]\]은 그 글의 제목으로 감<br>[d39](../../fixtures/vault/Syntax/d39.md) 폴더가 맞지 않는 경로 \[\[다른 폴더/노트\]\]는 그 노트가 아님 (발행을 멈춤)<br>[d40](../../fixtures/vault/Syntax/d40.md) 글 안에 대괄호·그림·굵은 글이 든 마크다운식 링크<br>[d42](../../fixtures/vault/Syntax/d42.md) 초안 폴더\(Drafts\)에 있는 노트로 가는 링크: 빌드가 알리고 글자로 보임 |
@@ -1010,12 +1004,13 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | 태그 (1) | [r03](../../fixtures/vault/Syntax/r03.md) 줄 처음의 \#태그 는 제목이 아님 |
 | 플러그인 (6) | [x01](../../fixtures/vault/Syntax/x01.md) Dataview 코드 블록: 빌드가 알리고 코드 블록으로 보임<br>[x02](../../fixtures/vault/Syntax/x02.md) Dataview 인라인 식: 빌드가 알리고 인라인 코드로 보임<br>[x03](../../fixtures/vault/Syntax/x03.md) Templater 명령: 빌드가 알리고 글자로 보임<br>[x04](../../fixtures/vault/Syntax/x04.md) Dataview JavaScript 코드 블록: 빌드가 알리고 코드 블록으로 보임<br>[x05](../../fixtures/vault/Syntax/x05.md) Dataview 인라인 JavaScript: 빌드가 알리고 인라인 코드로 보임<br>[x06](../../fixtures/vault/Syntax/x06.md) Tasks 코드 블록: 빌드가 알리고 코드 블록으로 보임 |
 
-### 도움말에 없는 기대 (42)
+### 도움말에 없는 기대 (43)
 
 위의 표에서 "(도움말 밖)"이 붙은 줄입니다. 기대 동작이 Obsidian 도움말에 적혀 있지 않아 다른 곳에 기댔고, 어느 것도 앱에서 확인하지 않았습니다. Obsidian에서 시험 글을 열어 볼 때 이 줄부터 봅니다.
 
 | 번호 | 문법 | 지금 | 기대가 기대는 곳 |
 | --- | --- | --- | --- |
+| [a09](../../fixtures/vault/Syntax/a09.md) | 코드 블록, 인라인 코드, HTML 블록, 수식 블록 안의 줄 끝은 줄바꿈이 아니다 | 같음 | 출처 없이 아는 동작 |
 | [d43](../../fixtures/vault/Syntax/d43.md) | 백슬래시로 막은 \\\[\[노트\]\] 는 글자 | 아직 다름 | 출처 없이 아는 동작 |
 | [e18](../../fixtures/vault/Syntax/e18.md) | 임베드 안의 임베드 | 같음 | 사용자 보고 |
 | [e35](../../fixtures/vault/Syntax/e35.md) | 그림의 대체 글\(alt\)에 설명의 구두점이 글자 그대로 | 같음 | 출처 없이 아는 동작 |

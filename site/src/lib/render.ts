@@ -22,6 +22,7 @@ import { rehypeCallouts } from './callouts';
 import { rehypeHomeSections } from './home-sections';
 import { assetImageSize } from './image-size';
 import { rehypeImageSizeSyntax } from './image-size-syntax';
+import { textWithLineBreaks } from './line-breaks';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
 // every syntax color reaches 4.5:1 on the code panel token --c-code-bg
 // (tests/unit/hig-tokens.test.ts recomputes that from these files).
@@ -201,9 +202,15 @@ function isBlank(node: ElementContent): boolean {
   return node.type === 'text' && node.value.trim() === '';
 }
 
+function isBreak(node: ElementContent): boolean {
+  return node.type === 'element' && node.tagName === 'br';
+}
+
 /**
  * The children of a paragraph, line by line. A text is cut at every line
- * ending it holds; an element stays whole on the line where it starts.
+ * ending it holds; an element stays whole on the line where it starts. The
+ * `<br>` of a line break stands at the end of its line: the line ending
+ * comes right behind it (line-breaks.ts).
  */
 function paragraphLines(children: ElementContent[]): ElementContent[][] {
   const lines: ElementContent[][] = [[]];
@@ -221,13 +228,13 @@ function paragraphLines(children: ElementContent[]): ElementContent[][] {
 }
 
 /**
- * The image that stands alone on `line`, if one does. A hard break at the
+ * The image that stands alone on `line`, if one does. The line break at the
  * end of the line only ends it.
  */
 function loneImage(line: ElementContent[]): Element | null {
   const held = line.filter((node) => !isBlank(node));
   const last = held.at(-1);
-  if (last?.type === 'element' && last.tagName === 'br') held.pop();
+  if (last !== undefined && isBreak(last)) held.pop();
   const [only] = held;
   if (held.length !== 1 || only?.type !== 'element' || only.tagName !== 'img') return null;
   return only;
@@ -250,6 +257,13 @@ function paragraphWithFigures(paragraph: Element): ElementContent[] | null {
   const blocks: ElementContent[] = [];
   let open: ElementContent[] = [];
   const close = () => {
+    // The break that ended the last line led to the figure, which is a block
+    // of its own now. A paragraph does not end with a line break.
+    while (open.length > 0) {
+      const last = open[open.length - 1];
+      if (last === undefined || !(isBlank(last) || isBreak(last))) break;
+      open.pop();
+    }
     if (open.some((node) => !isBlank(node))) {
       blocks.push({ ...paragraph, children: open });
     }
@@ -276,7 +290,7 @@ function paragraphWithFigures(paragraph: Element): ElementContent[] | null {
  *
  * In a paragraph, an image is a figure when it stands alone on its line. The
  * preprocessor writes an embedded image file as a Markdown image, and
- * Markdown joins lines without a blank line between them into one paragraph:
+ * Markdown makes one paragraph of lines without a blank line between them:
  * two images on two lines, or an image and the text right below it. The
  * figure takes the place of its line, and the lines around it stay
  * paragraphs, so the HTML never nests a figure in a paragraph.
@@ -394,6 +408,9 @@ function createProcessor(homeSections: boolean) {
           // Drop abbr definition nodes: without a handler remark-rehype falls
           // back to rendering their title text as bare body text.
           abbrDefinition: () => undefined,
+          // A line ending in a paragraph's text is a line break, as Obsidian
+          // shows it (line-breaks.ts).
+          text: textWithLineBreaks,
         },
       })
       // `![글|100](주소)`: the size behind the bar becomes the image's width
