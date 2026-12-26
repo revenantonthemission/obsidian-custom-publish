@@ -1002,12 +1002,12 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 
 | 구분 | 가짓수 | 옵시디언과 같음 | 아직 다름 |
 | --- | ---: | ---: | ---: |
-| 옵시디언 공식 문법 | 217 | 197 | 20 |
+| 옵시디언 공식 문법 | 218 | 198 | 20 |
 | 옵시디언 설정에 따라 달라지는 것 | 4 | 4 | 0 |
-| 공개 사이트의 처리를 정해야 하는 것 | 28 | 20 | 8 |
+| 공개 사이트의 처리를 정해야 하는 것 | 34 | 29 | 5 |
 | 사이트가 더한 것 | 3 | 0 | 3 |
 | 커뮤니티 플러그인 문법 | 6 | 6 | 0 |
-| 합계 | 258 | 227 | 31 |
+| 합계 | 265 | 237 | 28 |
 
 ### 아직 다른 것: 옵시디언 공식 문법 (20)
 
@@ -1034,16 +1034,13 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | o02 | 다이어그램 | mermaid 노드를 노트로 잇기 \(internal\-link\) (판정 밖) | 다이어그램은 그려지지만 노드가 링크가 아닙니다. |
 | [p07](../../fixtures/vault/Syntax/p07.md) | HTML | HTML 블록 안의 위키링크, 형광펜, 임베드도 풀지 않음 (도움말 밖) | HTML 블록 안의 위키링크는 링크가, 형광펜은 형광펜이 되고, 그림 임베드는 `![](주소)`라는 글자로 보입니다. 전처리기가 HTML 블록 안의 줄도 바꾸기 때문입니다. |
 
-### 아직 다른 것: 공개 사이트의 처리를 정해야 하는 것 (8)
+### 아직 다른 것: 공개 사이트의 처리를 정해야 하는 것 (5)
 
 | 번호 | 갈래 | 문법 | 지금 사이트에서는 |
 | --- | --- | --- | --- |
 | [d23](../../fixtures/vault/Syntax/d23.md) | 링크 | obsidian:// 주소 | `obsidian://` 주소가 그대로 나갑니다. 방문자에게는 열리지 않습니다. |
 | [e19](../../fixtures/vault/Syntax/e19.md) | 임베드 | 유튜브 \!\[\]\(주소\) | 깨진 그림(`<img>`)으로 나옵니다. |
 | [e20](../../fixtures/vault/Syntax/e20.md) | 임베드 | 트윗 \!\[\]\(주소\) | 깨진 그림(`<img>`)으로 나옵니다. |
-| [p04](../../fixtures/vault/Syntax/p04.md) | HTML | \<script\> 는 실행되지 않아야 함 | `<script>`가 그대로 페이지에 들어가 실행됩니다. |
-| [p05](../../fixtures/vault/Syntax/p05.md) | HTML | javascript: 링크와 onclick | `javascript:` 주소와 `onclick`이 그대로 나갑니다. |
-| [p06](../../fixtures/vault/Syntax/p06.md) | HTML | \<style\> 은 페이지를 바꾸지 않아야 함 | `<style>`이 그대로 들어가 페이지 전체에 적용됩니다. |
 | [r01](../../fixtures/vault/Syntax/r01.md) | 태그 | 본문의 \#태그 | 보통 글자로 나옵니다. 태그 페이지로 이어지지 않습니다. |
 | [r02](../../fixtures/vault/Syntax/r02.md) | 태그 | 겹친 태그 \#상위/하위 | 보통 글자로 나옵니다. 태그 페이지로 이어지지 않습니다. |
 
@@ -1055,7 +1052,7 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | [t01](../../fixtures/vault/Syntax/t01.md) | 사이트 확장 | "용어 / : 뜻" 은 옵시디언에서 그냥 글 | 정의 목록(`<dl>`)으로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 | [t02](../../fixtures/vault/Syntax/t02.md) | 사이트 확장 | \*\[약어\]: 풀이 는 옵시디언에서 그냥 글 | 약어 풀이(`<abbr>`)로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 
-### 옵시디언과 같은 것 (227)
+### 옵시디언과 같은 것 (237)
 
 | 갈래 | 문법 |
 | --- | --- |
@@ -1074,7 +1071,7 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | 표 (5) | [m01](../../fixtures/vault/Syntax/m01.md) 기본 표<br>[m02](../../fixtures/vault/Syntax/m02.md) 정렬 :\-\- :\-\-: \-\-:<br>[m03](../../fixtures/vault/Syntax/m03.md) 표 안의 문법<br>[m04](../../fixtures/vault/Syntax/m04.md) 바깥 세로줄 없는 표<br>[m05](../../fixtures/vault/Syntax/m05.md) 표 안의 \\\| 글자 |
 | 수식 (30) | [n01](../../fixtures/vault/Syntax/n01.md) 인라인 \$ \$<br>[n02](../../fixtures/vault/Syntax/n02.md) 블록 \$\$ \$\$<br>[n03](../../fixtures/vault/Syntax/n03.md) align 환경<br>[n06](../../fixtures/vault/Syntax/n06.md) 금액의 \$ 는 수식이 아님 (도움말 밖)<br>[n07](../../fixtures/vault/Syntax/n07.md) 한 줄에 쓴 \$\$식\$\$ (도움말 밖)<br>[n08](../../fixtures/vault/Syntax/n08.md) 수식 안의 \=\= 는 형광이 아님<br>[n09](../../fixtures/vault/Syntax/n09.md) 괄호, 굵은 글씨, 물결표 옆의 금액 (도움말 밖)<br>[n10](../../fixtures/vault/Syntax/n10.md) 표의 한 칸에 적은 두 금액 (도움말 밖)<br>[n11](../../fixtures/vault/Syntax/n11.md) 역슬래시를 붙인 \\\$ 는 글자 (도움말 밖)<br>[n12](../../fixtures/vault/Syntax/n12.md) 코드 안의 \$ 는 글자<br>[n13](../../fixtures/vault/Syntax/n13.md) 글에 적은 주소 안의 \$ (도움말 밖)<br>[n14](../../fixtures/vault/Syntax/n14.md) 수식 안의 \\\$ (도움말 밖)<br>[n15](../../fixtures/vault/Syntax/n15.md) 붙여 쓴 두 수식 \$a\$\$b\$ (도움말 밖)<br>[n16](../../fixtures/vault/Syntax/n16.md) 두 줄에 걸친 \$ \$ (도움말 밖)<br>[n17](../../fixtures/vault/Syntax/n17.md) 마크다운식 링크의 글 안의 수식 (도움말 밖)<br>[n19](../../fixtures/vault/Syntax/n19.md) 블록 수식 안의 \=\=, \[\[ \]\], 목록·인용 꼴의 줄<br>[n20](../../fixtures/vault/Syntax/n20.md) 블록 수식 안의 빈 줄<br>[n21](../../fixtures/vault/Syntax/n21.md) \$\$ 두 줄에 식을 붙여 쓴 블록 (도움말 밖)<br>[n22](../../fixtures/vault/Syntax/n22.md) 여는 \$\$ 뒤에 식을 이어 쓴 블록 (도움말 밖)<br>[n23](../../fixtures/vault/Syntax/n23.md) 닫는 \$\$ 앞에 식을 이어 쓴 블록 (도움말 밖)<br>[n24](../../fixtures/vault/Syntax/n24.md) 각주에 \$\$ 를 붙여 쓴 블록 \(둘째 줄을 들여쓰지 않음\) (도움말 밖)<br>[n25](../../fixtures/vault/Syntax/n25.md) 금액 뒤에 오는 수식 (도움말 밖)<br>[n26](../../fixtures/vault/Syntax/n26.md) 글 줄 사이에 따로 쓴 \$\$식\$\$ (도움말 밖)<br>[n27](../../fixtures/vault/Syntax/n27.md) 블록 수식 안의 \\text\{\$x\$\}<br>[n30](../../fixtures/vault/Syntax/n30.md) 인용과 목록 항목 안의 블록 수식<br>[n31](../../fixtures/vault/Syntax/n31.md) 콜아웃 안의 수식<br>[n32](../../fixtures/vault/Syntax/n32.md) 형광, 굵게, 기울임 안의 수식<br>[n33](../../fixtures/vault/Syntax/n33.md) 제목 안의 수식<br>[n34](../../fixtures/vault/Syntax/n34.md) 뒤에 아무것도 없는 \$\$ 한 줄은 글자 (도움말 밖)<br>[n35](../../fixtures/vault/Syntax/n35.md) 줄 가운데에서 열고 닫지 않은 \$\$ 는 글자 (도움말 밖) |
 | 다이어그램 (3) | o01 mermaid 코드 블록 (판정 밖)<br>[o03](../../fixtures/vault/Syntax/o03.md) 다른 코드 블록 안에 예시로 적은 mermaid 펜스는 그리지 않음<br>o04 콜아웃, 인용문, 목록 항목 안의 mermaid 코드 블록 (판정 밖) |
-| HTML (3) | [p01](../../fixtures/vault/Syntax/p01.md) 인라인 HTML 태그<br>[p02](../../fixtures/vault/Syntax/p02.md) HTML 안의 마크다운은 풀지 않음<br>[p03](../../fixtures/vault/Syntax/p03.md) \<details\> |
+| HTML (13) | [p01](../../fixtures/vault/Syntax/p01.md) 인라인 HTML 태그<br>[p02](../../fixtures/vault/Syntax/p02.md) HTML 안의 마크다운은 풀지 않음<br>[p03](../../fixtures/vault/Syntax/p03.md) \<details\><br>[p04](../../fixtures/vault/Syntax/p04.md) \<script\> 는 실행되지 않아야 함<br>[p05](../../fixtures/vault/Syntax/p05.md) javascript: 링크와 onclick<br>[p06](../../fixtures/vault/Syntax/p06.md) \<style\> 은 페이지를 바꾸지 않아야 함<br>[p08](../../fixtures/vault/Syntax/p08.md) onerror 같은 핸들러 속성은 지우고 요소는 둠<br>[p09](../../fixtures/vault/Syntax/p09.md) 링크와 그림의 주소: 웹 주소와 메일은 두고 javascript:, data: 같은 것은 지움<br>[p10](../../fixtures/vault/Syntax/p10.md) \<span style\>과 \<div class\> \(도움말의 예\)<br>[p11](../../fixtures/vault/Syntax/p11.md) style 가운데 페이지를 덮거나 무언가를 불러오는 선언은 지움<br>[p12](../../fixtures/vault/Syntax/p12.md) \<iframe\> 의 srcdoc, allow, javascript: 주소<br>[p13](../../fixtures/vault/Syntax/p13.md) 목록에 없는 태그는 글만 남기고, \<svg\>와 입력 칸은 지움<br>[p14](../../fixtures/vault/Syntax/p14.md) 그림 설명 안에 적은 링크도 같은 목록을 지남 |
 | 태그 (1) | [r03](../../fixtures/vault/Syntax/r03.md) 줄 처음의 \#태그 는 제목이 아님 |
 | 플러그인 (6) | [x01](../../fixtures/vault/Syntax/x01.md) Dataview 코드 블록: 빌드가 알리고 코드 블록으로 보임<br>[x02](../../fixtures/vault/Syntax/x02.md) Dataview 인라인 식: 빌드가 알리고 인라인 코드로 보임<br>[x03](../../fixtures/vault/Syntax/x03.md) Templater 명령: 빌드가 알리고 글자로 보임<br>[x04](../../fixtures/vault/Syntax/x04.md) Dataview JavaScript 코드 블록: 빌드가 알리고 코드 블록으로 보임<br>[x05](../../fixtures/vault/Syntax/x05.md) Dataview 인라인 JavaScript: 빌드가 알리고 인라인 코드로 보임<br>[x06](../../fixtures/vault/Syntax/x06.md) Tasks 코드 블록: 빌드가 알리고 코드 블록으로 보임 |
 

@@ -20,6 +20,7 @@ import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
 import { rehypeCallouts } from './callouts';
 import { rehypeHomeSections } from './home-sections';
+import { rehypeAllowedHtml, removedHtml } from './html-allowlist';
 import { assetImageSize } from './image-size';
 import { rehypeImageSizeSyntax } from './image-size-syntax';
 import { textWithLineBreaks } from './line-breaks';
@@ -52,6 +53,11 @@ export interface RenderOptions {
    * way data.ts finds content/: next to the site folder Astro builds in.
    */
   readonly assetsDir?: string;
+  /**
+   * What a build message calls the note when the allowlist takes HTML out of
+   * it (html-allowlist.ts): `posts/<slug>`. Without it there is no message.
+   */
+  readonly source?: string;
 }
 
 const DEFAULT_ASSETS_DIR = path.resolve('../content/assets');
@@ -330,11 +336,21 @@ const captionProcessor = unified()
   .use(remarkParse)
   .use(remarkMath)
   .use(remarkRehype)
+  // A caption is read as Markdown a second time here, behind the allowlist
+  // of the main pipeline: a link or an image written in it passes the same
+  // list (html-allowlist.ts).
+  .use(rehypeAllowedHtml)
   .use(rehypeKatex, { strict: false });
 
-/** The inline content of a caption, with its math rendered. */
-function captionContent(caption: string): ElementContent[] {
-  const rendered = captionProcessor.runSync(captionProcessor.parse(caption));
+/** The file a pipeline step is handed: the note being rendered. */
+type NoteFile = Parameters<Transformer<Root>>[1];
+
+/**
+ * The inline content of a caption, with its math rendered. `file` is the
+ * note's: what the allowlist takes out of a caption is counted with the rest.
+ */
+function captionContent(caption: string, file: NoteFile): ElementContent[] {
+  const rendered = captionProcessor.runSync(captionProcessor.parse(caption), file);
   const paragraph = rendered.children[0];
   if (paragraph?.type === 'element' && paragraph.tagName === 'p') return paragraph.children;
   return [{ type: 'text', value: caption }];
@@ -345,8 +361,8 @@ function captionContent(caption: string): ElementContent[] {
  * carriers, so the markdown pipeline never sees them; this pass gives them the
  * same math the body text gets.
  */
-function rehypeCaptionContent() {
-  return (tree: Root) => {
+function rehypeCaptionContent(): Transformer<Root> {
+  return (tree, file) => {
     visit(tree, 'element', (node: Element) => {
       if (node.tagName !== 'figcaption') return;
       // A caption that already carries markup keeps it; only plain text is
@@ -354,7 +370,7 @@ function rehypeCaptionContent() {
       if (node.children.some((child) => child.type !== 'text')) return;
       const text = node.children.map((child) => (child as Text).value).join('');
       if (!text.trim()) return;
-      node.children = captionContent(text);
+      node.children = captionContent(text, file);
     });
   };
 }
@@ -417,7 +433,13 @@ function createProcessor(homeSections: boolean) {
       // (image-size-syntax.ts). Before rehypeRaw, so an `<img>` tag written in
       // a note is not read.
       .use(rehypeImageSizeSyntax)
-      .use(rehypeRaw) // Pass through raw HTML from preprocessor (wikilink anchors, diagrams)
+      // The HTML in a note becomes elements: what the preprocessor wrote (link
+      // anchors, diagrams, block ids) and what the author wrote.
+      .use(rehypeRaw)
+      // Only what the allowlist names stays (html-allowlist.ts). Right behind
+      // rehypeRaw and before every step below: those add the site's own
+      // elements, which are not read again.
+      .use(rehypeAllowedHtml)
       // A quote that starts with `[!type]` becomes a callout (callouts.ts).
       .use(rehypeCallouts)
       .use(rehypeShiki, {
@@ -465,7 +487,22 @@ export async function renderMarkdown(md: string, options: RenderOptions = {}): P
   const processor = options.homeSections === true ? homeProcessor : postProcessor;
   const data = options.assetsDir === undefined ? {} : { assetsDir: options.assetsDir };
   const result = await processor.process({ value: md, data });
+  if (options.source !== undefined) reportRemovedHtml(options.source, removedHtml(result));
   return String(result);
+}
+
+/**
+ * Says in the build output what the allowlist took out of a note, so that
+ * HTML that is missing from a page can be traced. The words are the
+ * allowlist's own and tag and attribute names; no text of the note.
+ */
+function reportRemovedHtml(source: string, removed: ReadonlyMap<string, number>): void {
+  if (removed.size === 0) return;
+  // In the order of the characters' codes, the same on every machine.
+  const parts = [...removed]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([what, count]) => (count > 1 ? `${what} (${count} times)` : what));
+  console.warn(`html-allowlist: ${source}: took out ${parts.join(', ')}`);
 }
 
 /** Wraps each H2 section of already-rendered homepage HTML in section.home-card. */
