@@ -1021,6 +1021,18 @@ export const rows = Object.freeze([
     text: [/const b = 2/],
     noText: [/\^code-id/, /\^eq-id/],
   },
+  {
+    id: 'f06',
+    family: '블록 ID',
+    name: '제목 아래 따로 쓴 ^id',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/<div id="\^head-id"><\/div>\s*<h2/, /<div id="\^tight-id"><\/div>\s*<h3/],
+    noHtml: [/<p>\^head-id<\/p>/, /<p>\^tight-id<\/p>/],
+    text: [/제목 아래 문단/, /끝 문단/],
+    noText: [/\^head-id/, /\^tight-id/],
+  },
 
   // ── 인용·콜아웃
   {

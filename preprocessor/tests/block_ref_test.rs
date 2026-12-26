@@ -230,3 +230,52 @@ fn an_id_line_inside_code_or_with_nothing_before_it_stays() {
     // As written, but for the line end after the last line.
     assert_eq!(out, note.trim_end());
 }
+
+/// The shape the published site showed as text: an id on a line of its own
+/// right below a heading, with a blank line between or without. The heading
+/// is the block before it. Obsidian's help names lists, quotations, callouts
+/// and tables for this form and does not mention headings; a heading is read
+/// the same way here.
+#[test]
+fn an_id_below_a_heading_names_the_heading() {
+    let note = "글\n\n## 제목 하나\n\n^one\n\n본문\n\n### 제목 둘\n^two\n\n끝\n";
+    let (_tmp, index) = vault(&[
+        ("Note.md", note),
+        ("Embedder.md", "앞\n\n![[Note#^one]]\n\n[[Note#^two]]\n"),
+    ]);
+
+    let blocks = &index.block_map["Note"];
+    assert_eq!(blocks["one"], "## 제목 하나");
+    assert_eq!(blocks["two"], "### 제목 둘");
+
+    let out = body(&index, "note");
+    assert!(
+        out.contains("<div id=\"^one\"></div>\n\n## 제목 하나\n"),
+        "{out}"
+    );
+    assert!(
+        out.contains("<div id=\"^two\"></div>\n\n### 제목 둘\n"),
+        "{out}"
+    );
+    assert!(!out.contains("\n^one"), "{out}");
+    assert!(!out.contains("\n^two"), "{out}");
+
+    // An embed brings the heading, a link goes to the anchor before it.
+    let embedder = body(&index, "embedder");
+    assert!(embedder.contains("\n## 제목 하나\n"), "{embedder}");
+    assert!(
+        embedder.contains(r#"<a href="/posts/note#^two">Note</a>"#),
+        "{embedder}"
+    );
+}
+
+/// An id line with text right below it is the first line of that paragraph,
+/// not a line of its own. It stays as written.
+#[test]
+fn an_id_line_with_text_right_below_it_stays() {
+    let note = "## 제목\n^id\n이어 쓴 문단\n";
+    let (_tmp, index) = vault(&[("Note.md", note)]);
+
+    assert!(index.block_map["Note"].is_empty(), "{:?}", index.block_map);
+    assert_eq!(body(&index, "note"), note.trim_end());
+}
