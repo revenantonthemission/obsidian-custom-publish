@@ -34,8 +34,11 @@
 //            a proposal until the owner decides.
 //   site     Something the site adds on purpose that Obsidian shows as plain
 //            text.
-//   plugin   Community plugin syntax. Not supported; the proposal is that the
-//            build names the note that uses it.
+//   plugin   Community plugin syntax. Not carried out: the note is published
+//            as it is written and the build names it (the owner's decision,
+//            2026-12-26). A row is 'same' when the build gives that warning.
+//            Which notations are noticed is the list in
+//            preprocessor/src/plugins.rs.
 //
 // The help does not state everything a row has to expect. Where a row's
 // expectation comes from somewhere else, `restsOn` names where (GROUNDS
@@ -2562,31 +2565,70 @@ export const rows = Object.freeze([
   },
 
   // ── 플러그인
+  // Not carried out. Each row holds the two halves of the owner's decision:
+  // the build names the note (`warns`), and the page shows the notation as it
+  // is written, as code or as text, never half-read (`html`, `text`).
   {
     id: 'x01',
     family: '플러그인',
-    name: 'Dataview 코드 블록',
+    name: 'Dataview 코드 블록: 빌드가 알리고 코드 블록으로 보임',
     kind: 'plugin',
-    status: 'gap',
-    today: '알림 없이 질의가 코드 블록으로 보입니다.',
-    warns: [/^warning: .*\bx01\b/m],
+    status: 'same',
+    warns: [
+      /^warning: .*\bx01\.md: plugin syntax: Dataview query block \(```dataview\) in 1 place;/m,
+    ],
+    html: [/<pre[^>]*>[\s\S]*<\/pre>/],
+    text: [/TABLE file\.name FROM #probe/],
   },
   {
     id: 'x02',
     family: '플러그인',
-    name: 'Dataview 인라인 식',
+    name: 'Dataview 인라인 식: 빌드가 알리고 인라인 코드로 보임',
     kind: 'plugin',
-    status: 'gap',
-    today: '알림 없이 식이 인라인 코드로 보입니다.',
-    warns: [/^warning: .*\bx02\b/m],
+    status: 'same',
+    warns: [/^warning: .*\bx02\.md: plugin syntax: Dataview inline query \(`= …`\) in 1 place;/m],
+    html: [/<code[^>]*>= this\.file\.name<\/code>/],
   },
   {
     id: 'x03',
     family: '플러그인',
-    name: 'Templater 명령',
+    name: 'Templater 명령: 빌드가 알리고 글자로 보임',
     kind: 'plugin',
-    status: 'gap',
-    today: '알림 없이 명령이 글자로 보입니다.',
-    warns: [/^warning: .*\bx03\b/m],
+    status: 'same',
+    warns: [/^warning: .*\bx03\.md: plugin syntax: Templater command \(<% … %>\) in 1 place;/m],
+    text: [/오늘은 <% tp\.date\.now\(\) %> 이에요/],
+  },
+  {
+    id: 'x04',
+    family: '플러그인',
+    name: 'Dataview JavaScript 코드 블록: 빌드가 알리고 코드 블록으로 보임',
+    kind: 'plugin',
+    status: 'same',
+    warns: [
+      /^warning: .*\bx04\.md: plugin syntax: Dataview JavaScript block \(```dataviewjs\) in 1 place;/m,
+    ],
+    html: [/<pre[^>]*>[\s\S]*<\/pre>/],
+    text: [/dv\.list\(dv\.pages\("#probe"\)\.file\.name\)/],
+  },
+  {
+    id: 'x05',
+    family: '플러그인',
+    name: 'Dataview 인라인 JavaScript: 빌드가 알리고 인라인 코드로 보임',
+    kind: 'plugin',
+    status: 'same',
+    warns: [
+      /^warning: .*\bx05\.md: plugin syntax: Dataview inline JavaScript \(`\$= …`\) in 1 place;/m,
+    ],
+    html: [/<code[^>]*>\$= dv\.current\(\)\.file\.mtime<\/code>/],
+  },
+  {
+    id: 'x06',
+    family: '플러그인',
+    name: 'Tasks 코드 블록: 빌드가 알리고 코드 블록으로 보임',
+    kind: 'plugin',
+    status: 'same',
+    warns: [/^warning: .*\bx06\.md: plugin syntax: Tasks query block \(```tasks\) in 1 place;/m],
+    html: [/<pre[^>]*>[\s\S]*<\/pre>/],
+    text: [/not done\s+due before tomorrow/],
   },
 ]);

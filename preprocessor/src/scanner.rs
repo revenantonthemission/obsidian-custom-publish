@@ -11,6 +11,7 @@ use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
 use crate::walker::{skipped_link_warning, walk_markdown};
+use crate::warnings::{self, Kind};
 
 /// Raw frontmatter as it appears in the YAML block.
 /// Dates are kept as strings to avoid YAML date auto-parsing.
@@ -221,6 +222,10 @@ pub struct ScanOutcome {
     /// prints the ones of the scan it publishes from, so the line numbers are
     /// those of the files as a stamping run leaves them.
     pub hidden_rest_warnings: Vec<String>,
+    /// One warning line for each note and each notation of a community
+    /// plugin that the note holds (`plugins`). In the order the notes were
+    /// read; the caller prints them with the ones above.
+    pub plugin_syntax_warnings: Vec<String>,
     /// Notes found under PAGES after the skip rules (0 = the folder is empty).
     pub page_count: usize,
 }
@@ -228,8 +233,9 @@ pub struct ScanOutcome {
 /// Scan NOTES and, when present, PAGES into one index (BR1.4, BR1.5, BR1.7).
 ///
 /// Both folders are walked first. With `report_links`, each skipped link is
-/// printed once, before any note is read (observability-design §2 row 3); the
-/// stamping rescan passes `false` so a link is never reported twice.
+/// given as a warning, before any note is read (observability-design §2
+/// row 3). The stamping rescan runs inside `warnings::repeating`, so a link
+/// the first scan reported is not reported twice.
 pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> Result<ScanOutcome> {
     let mut roots = vec![(notes, NoteSource::Notes)];
     if let Some(pages) = pages {
@@ -245,7 +251,7 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
     }
     if report_links {
         for link in &skipped_links {
-            eprintln!("{}", skipped_link_warning(link));
+            warnings::warn(Kind::Source, skipped_link_warning(link));
         }
     }
 
@@ -273,10 +279,15 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .filter_map(|n| n.hidden_rest.clone())
         .collect();
+    let plugin_syntax_warnings: Vec<String> = notes_read
+        .iter()
+        .flat_map(|n| n.plugin_syntax.iter().cloned())
+        .collect();
     Ok(ScanOutcome {
         index: build_index(notes_read),
         skipped_links,
         hidden_rest_warnings,
+        plugin_syntax_warnings,
         page_count,
     })
 }
@@ -317,6 +328,11 @@ fn read_note(
     let (content, notice) = without_comments(&content);
     let hidden_rest = notice.map(|notice| hidden_rest_warning(path, notice.line, notice.reason));
     let (frontmatter, body) = parse_frontmatter(&content);
+    // Looked for in what is published: a notation inside a comment is gone.
+    let plugin_syntax = crate::plugins::find(body)
+        .iter()
+        .map(|found| crate::plugins::warning(path, found))
+        .collect();
 
     // The walker yields canonical paths, so they match git's canonical keys.
     let updated = git_dates.get(path).cloned();
@@ -350,6 +366,7 @@ fn read_note(
         headings,
         blocks,
         hidden_rest,
+        plugin_syntax,
     })
 }
 
@@ -379,6 +396,8 @@ struct ScannedNote {
     blocks: HashMap<String, String>,
     /// The warning line, when the note was hidden from some line to its end.
     hidden_rest: Option<String>,
+    /// One warning line for each plugin notation the note holds.
+    plugin_syntax: Vec<String>,
 }
 
 /// Sort notes into the fixed scan order (slug, source, path) and build the
@@ -408,9 +427,12 @@ fn build_index(mut notes: Vec<ScannedNote>) -> VaultIndex {
             && p.source == NoteSource::Notes
             && posts[prev].source == NoteSource::Notes
         {
-            eprintln!(
-                "warning: slug collision '{}' — '{}' overwrites '{}'",
-                p.slug, p.title, posts[prev].title
+            warnings::warn(
+                Kind::Source,
+                format_args!(
+                    "warning: slug collision '{}' — '{}' overwrites '{}'",
+                    p.slug, p.title, posts[prev].title
+                ),
             );
         }
     }
@@ -446,7 +468,10 @@ fn parse_frontmatter(content: &str) -> (RawFrontmatter, &str) {
             let fm: RawFrontmatter = match serde_yml::from_str(yaml_str) {
                 Ok(fm) => fm,
                 Err(e) => {
-                    eprintln!("warning: malformed YAML frontmatter, using defaults: {e}");
+                    warnings::warn(
+                        Kind::Source,
+                        format_args!("warning: malformed YAML frontmatter, using defaults: {e}"),
+                    );
                     RawFrontmatter::default()
                 }
             };

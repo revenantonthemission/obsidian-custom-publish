@@ -79,6 +79,8 @@ prometheus.remote_write "default" {
 
 **체크 기록**: `site/scripts/post-deploy-check.mjs`가 실행될 때마다 H1–H3 결과를 `~/Library/Logs/obsidian-blog/checks.jsonl`에 한 줄씩 덧붙입니다(`timestamp`, `target`, `status`, `note` + `check`, `origin`, `httpStatus`, `attempts`). 경로는 `--checks-log <path>` 또는 `OBSIDIAN_BLOG_CHECKS_LOG`로 바꾸고, `--no-checks-log`로 끕니다. 기록 실패는 검사 결과와 자동 복구에 영향을 주지 않습니다.
 
+같은 시각으로 빌드 경고의 수도 종류마다 한 줄씩 덧붙입니다(2026-12-26부터). 이 줄은 `check`가 경고의 종류, `origin`이 `build`, `status`가 `pass`·`warn`·`fail`이고, `httpStatus`와 `attempts` 대신 `count`를 가집니다. 형식, 종류, 알림 규칙은 [monitoring.md](monitoring.md)의 "발행의 경고"에 있습니다.
+
 `just slo-report`가 이 파일로 S6(가용성 하한과 남은 오류 예산), S3(H1·H2), S4(H3)를 계산합니다(`--days`, `--now`, `--json`, `--log`). 자동 프로브가 없으므로(Q1 B) S6의 장애 시간은 "실패한 확인 횟수 × 확인 간격 중앙값"의 상한입니다. 기록이 30일을 다 채우기 전에는 보고서에 부분 창 경고가 붙습니다.
 
 **체크 기록 전송**: `ops/alloy/checks-jsonl.alloy`를 `/opt/homebrew/etc/alloy/config.alloy`에 덧붙이면 Alloy가 `checks.jsonl`을 읽어 두 곳으로 보냅니다.
@@ -86,7 +88,7 @@ prometheus.remote_write "default" {
 | 대상 | 이름 | 레이블 | 값 |
 |---|---|---|---|
 | Loki | `{job="obsidian-blog-checks"}` | `check`, `origin`, `status`, `filename` | 원문 JSON 한 줄, 로그 시각 = 체크 시각 |
-| Prometheus | `post_deploy_check_result` | `check`(H1–H3), `origin`(local·public), `job`, `filename` | 1 = pass, 0 = fail |
+| Prometheus | `post_deploy_check_result` | `check`(H1–H3, 빌드 경고의 종류), `origin`(local·public·build), `job`, `filename` | 1 = pass, 0 = 그 밖(fail, warn) |
 
 - 조각은 같은 설정 안의 `loki.write "default"`를 참조합니다. 이름이 다르면 맞춰 바꿉니다.
 - 게이지는 Alloy 자체 `/metrics`에 노출됩니다. `up`이 Grafana에 보이는 지금 구성(자체 지표 스크레이프 → `prometheus.remote_write`)이면 따로 추가할 것이 없습니다.
@@ -143,6 +145,7 @@ Grafana 공식 절차(`Configure Slack for Alerting`, `Configure Grafana-managed
 
 - `up`은 Mac의 Alloy가 직접 보내는 값이라, Mac이나 Alloy가 꺼지면 0이 되지 않고 사라집니다. 이 규칙의 **Configure no data and error handling → Alert state if no data or all values are null**을 **Alerting**으로 두어야 Mac이 꺼졌을 때 알림이 옵니다. 다른 규칙은 Alloy를 다시 시작하면 다음 배포까지 값이 비므로 Normal이 맞습니다.
 - A7은 확인 횟수 기준 실패 비율입니다. 시간 기준 상한(오류 예산 소진율)은 `just slo-report`가 계산합니다.
+- 위 규칙은 모두 `check`가 H1–H3이거나 `origin`이 `public`인 줄만 고릅니다. 빌드 경고의 줄(`origin="build"`)은 걸리지 않습니다. 그 줄로 알림을 받는 규칙은 [monitoring.md](monitoring.md)의 "소유자가 설정할 것" 5번에 있습니다.
 - Jenkins 빌드 실패(A4)는 빌드 #43–#45처럼 Install 단계에서 끝나면 post-deploy-check가 돌지 않아 위 규칙으로 잡히지 않습니다. A4는 Jenkins 로그 기반 규칙으로 따로 둡니다.
 5. 플랜·보존 기간 결정(아래 F-5) 후 첫 청구월에 비용 기준선 기록.
 

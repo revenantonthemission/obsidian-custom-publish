@@ -17,6 +17,7 @@ use crate::syntax::{
     WIKILINK_RE, frontmatter_range,
 };
 use crate::types::VaultIndex;
+use crate::warnings::{self, Kind};
 
 /// Escape HTML special characters to prevent XSS.
 fn html_escape(s: &str) -> String {
@@ -520,7 +521,12 @@ fn transform_lines_outside_fences(
     }
 
     if in_fence {
-        eprintln!("warning: unclosed code fence detected — transforms skipped after opening fence");
+        warnings::warn(
+            Kind::Source,
+            format_args!(
+                "warning: unclosed code fence detected — transforms skipped after opening fence"
+            ),
+        );
     }
 
     // Remove trailing newline added by iteration
@@ -900,10 +906,13 @@ impl Embeds<'_> {
                 } else if one_line {
                     written.push_str(text);
                 } else {
-                    eprintln!(
-                        "warning: {} in '{}' brings more than one line into a table cell or a heading; left as a link",
-                        mask.restore(shown),
-                        self.published_title(),
+                    warnings::warn(
+                        Kind::Embed,
+                        format_args!(
+                            "warning: {} in '{}' brings more than one line into a table cell or a heading; left as a link",
+                            mask.restore(shown),
+                            self.published_title(),
+                        ),
                     );
                     // The images of a text that is not shown are not copied.
                     self.images.truncate(images_before);
@@ -945,26 +954,35 @@ impl Embeds<'_> {
         // read, which is the published note or a post.
         let kind = self.kinds.map_or(EntryKind::Post, |kinds| kinds[target]);
         if embed.name.is_some() && kind != EntryKind::Post {
-            eprintln!(
-                "warning: {} in '{}' names a note that is no post; left as a link",
-                mask.restore(shown),
-                self.published_title(),
+            warnings::warn(
+                Kind::Embed,
+                format_args!(
+                    "warning: {} in '{}' names a note that is no post; left as a link",
+                    mask.restore(shown),
+                    self.published_title(),
+                ),
             );
             return link();
         }
         if self.reading.contains(&(target, part.clone())) {
-            eprintln!(
-                "warning: {} in '{}' embeds text that it stands in; left as a link",
-                mask.restore(shown),
-                self.published_title(),
+            warnings::warn(
+                Kind::Embed,
+                format_args!(
+                    "warning: {} in '{}' embeds text that it stands in; left as a link",
+                    mask.restore(shown),
+                    self.published_title(),
+                ),
             );
             return link();
         }
         if self.reading.len() > EMBED_DEPTH {
-            eprintln!(
-                "warning: {} in '{}' is more than {EMBED_DEPTH} embeds deep; left as a link",
-                mask.restore(shown),
-                self.published_title(),
+            warnings::warn(
+                Kind::Embed,
+                format_args!(
+                    "warning: {} in '{}' is more than {EMBED_DEPTH} embeds deep; left as a link",
+                    mask.restore(shown),
+                    self.published_title(),
+                ),
             );
             return link();
         }
@@ -983,7 +1001,10 @@ impl Embeds<'_> {
                 // Without a name a link to the heading stays, and the pass
                 // for links says that the heading is not there.
                 if section.is_none() && embed.name.is_some() {
-                    eprintln!("warning: heading '{heading}' not found in '{title}'");
+                    warnings::warn(
+                        Kind::Heading,
+                        format_args!("warning: heading '{heading}' not found in '{title}'"),
+                    );
                 }
                 section
             }
@@ -1357,7 +1378,10 @@ fn place_in(index: &VaultIndex, note: usize, written: Option<&str>, warn: bool) 
         .is_some_and(|known| known.contains(&slug));
     if !valid {
         if warn {
-            eprintln!("warning: heading '{written}' not found in '{title}'");
+            warnings::warn(
+                Kind::Heading,
+                format_args!("warning: heading '{written}' not found in '{title}'"),
+            );
         }
         return nowhere;
     }
@@ -1788,7 +1812,10 @@ fn render_d2_binary(
             if let Some(dir) = assets.dir {
                 let path = dir.join(&filename);
                 if let Err(e) = std::fs::write(&path, &bytes) {
-                    eprintln!("warning: failed to write {}: {e}", path.display());
+                    warnings::warn(
+                        Kind::Diagram,
+                        format_args!("warning: failed to write {}: {e}", path.display()),
+                    );
                     return format!("<!-- d2 {ext} render failed: {e} -->");
                 }
             }
@@ -1806,7 +1833,10 @@ fn render_d2_binary(
             }
         }
         Err(e) => {
-            eprintln!("warning: d2 {format:?} rendering failed for {slug}: {e}");
+            warnings::warn(
+                Kind::Diagram,
+                format_args!("warning: d2 {format:?} rendering failed for {slug}: {e}"),
+            );
             format!("```d2\n{source}```")
         }
     }
@@ -1821,12 +1851,18 @@ fn render_d2_text(source: &str, slug: &str, counter: usize, format: crate::d2::D
                 html_escape(&text)
             ),
             Err(e) => {
-                eprintln!("warning: d2 ascii output was not UTF-8 for {slug}: {e}");
+                warnings::warn(
+                    Kind::Diagram,
+                    format_args!("warning: d2 ascii output was not UTF-8 for {slug}: {e}"),
+                );
                 "<!-- d2 ascii render failed: not UTF-8 -->".to_string()
             }
         },
         Err(e) => {
-            eprintln!("warning: d2 text rendering failed for {slug}-{counter}: {e}");
+            warnings::warn(
+                Kind::Diagram,
+                format_args!("warning: d2 text rendering failed for {slug}-{counter}: {e}"),
+            );
             format!("```d2\n{source}```")
         }
     }
@@ -1848,7 +1884,10 @@ fn render_single_diagram(
                 let filename = format!("{slug}-{lang}-{counter}.svg");
                 let path = dir.join(&filename);
                 if let Err(e) = std::fs::write(&path, &svg) {
-                    eprintln!("warning: failed to write {}: {e}", path.display());
+                    warnings::warn(
+                        Kind::Diagram,
+                        format_args!("warning: failed to write {}: {e}", path.display()),
+                    );
                     return format!("<!-- {lang} render failed: {e} -->");
                 }
                 format!(r#"<img src="{url}/{filename}" class="diagram diagram-{lang}" alt="" />"#)
@@ -1857,7 +1896,10 @@ fn render_single_diagram(
             }
         }
         Err(e) => {
-            eprintln!("warning: {lang} rendering failed for {slug}: {e}");
+            warnings::warn(
+                Kind::Diagram,
+                format_args!("warning: {lang} rendering failed for {slug}: {e}"),
+            );
             format!("```{lang}\n{source}```")
         }
     }
@@ -1953,7 +1995,10 @@ fn render_themed_diagram(
 
     // If both fail, fall back to source code
     if let (Err(e), Err(_)) = (&light_result, &dark_result) {
-        eprintln!("warning: {lang} rendering failed for {slug}: {e}");
+        warnings::warn(
+            Kind::Diagram,
+            format_args!("warning: {lang} rendering failed for {slug}: {e}"),
+        );
         record_diagram_failure(lang, slug);
         return format!("```{lang}\n{source}```");
     }
@@ -1967,7 +2012,10 @@ fn render_themed_diagram(
                     let filename = format!("{slug}-{lang}-{counter}-{variant}.svg");
                     let path = dir.join(&filename);
                     if let Err(e) = std::fs::write(&path, &svg) {
-                        eprintln!("warning: failed to write {}: {e}", path.display());
+                        warnings::warn(
+                            Kind::Diagram,
+                            format_args!("warning: failed to write {}: {e}", path.display()),
+                        );
                         continue;
                     }
                     parts.push(format!(
@@ -1980,7 +2028,12 @@ fn render_themed_diagram(
                 }
             }
             Err(e) => {
-                eprintln!("warning: {lang} {variant} theme rendering failed for {slug}: {e}");
+                warnings::warn(
+                    Kind::Diagram,
+                    format_args!(
+                        "warning: {lang} {variant} theme rendering failed for {slug}: {e}"
+                    ),
+                );
                 record_diagram_failure(lang, slug);
             }
         }
