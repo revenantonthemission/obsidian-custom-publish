@@ -47,11 +47,18 @@ const LONGEST_NOTE = 40;
  *   does not, and such a line ends a list item on the site only (row t01);
  * - a line right after an image embed: the preprocessor writes the image as
  *   HTML, and the site reads the next line as part of that HTML (row e30).
- *   `![[y]]` names no image for that reason. A callout is no longer written
- *   as HTML: it stays a quote, and a line may follow it directly (row g16);
- * - a link alias that begins or ends with a backtick: when the link's note
- *   does not exist the alias is left as plain text, and its backtick joins
- *   the run next to it. The alias here keeps its code strictly inside.
+ *   `![[y.pdf]]` names no image for that reason. A callout is no longer
+ *   written as HTML: it stays a quote, and a line may follow it directly
+ *   (row g16);
+ * - a link alias that begins or ends with a backtick: a link that is not
+ *   made leaves its alias as plain text, and its backtick joins the run next
+ *   to it. The alias here keeps its code strictly inside.
+ *
+ * The links and the embed name files, not notes. A link to a note that is
+ * not there stops the build (PUB010), so these notes could not be published
+ * with one. A link to a file that is not a note is left as its words where
+ * it stands, as a link to a missing note was when these pieces named notes:
+ * the transform does the same thing to both.
  */
 const PIECES: readonly (readonly [number, string])[] = [
   [6, '%%'],
@@ -86,9 +93,9 @@ const PIECES: readonly (readonly [number, string])[] = [
   [2, 'b c'],
   [3, ' '],
   [1, '글'],
-  [1, '[[x]]'],
-  [1, '[[x|y `z` w]]'],
-  [1, '![[y]]'],
+  [1, '[[x.pdf]]'],
+  [1, '[[x.pdf|y `z` w]]'],
+  [1, '![[y.pdf]]'],
   [1, '> [!note] t\n'],
   [1, '=='],
   [1, '*'],

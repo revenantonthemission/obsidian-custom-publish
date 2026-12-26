@@ -6,6 +6,10 @@
 // must still fail at least one. A gap that starts passing fails the run until
 // the row is moved to 'same', so the list of gaps never changes unseen.
 //
+// A row with `stops` holds a note that the build must refuse. Those notes
+// stay out of the vault the other rows are published from, and each is
+// judged by a run of its own: that vault with the one note added.
+//
 // The preprocessor binary must exist; `just verify-fast` and the nightly
 // pipeline build it before this suite runs.
 //
@@ -47,10 +51,12 @@ const CONTRACT_FILE = 'site/scripts/syntax/contract.mjs';
 const WRITE_TABLE = 'node site/scripts/syntax/table.mjs --write';
 const KEEP = Boolean(process.env.SYNTAX_CONTRACT_KEEP);
 
-const CHECK_KEYS = ['html', 'noHtml', 'text', 'noText', 'hides', 'json', 'warns'] as const;
-const PATTERN_KEYS = ['html', 'noHtml', 'text', 'noText', 'warns', 'source'] as const;
+const CHECK_KEYS = ['html', 'noHtml', 'text', 'noText', 'hides', 'json', 'warns', 'stops'] as const;
+const PATTERN_KEYS = ['html', 'noHtml', 'text', 'noText', 'warns', 'stops', 'source'] as const;
 
 const judged = rows.filter((row) => !row.unjudged);
+/** The rows whose note makes the build stop. */
+const stopping = judged.filter((row) => row.stops);
 
 interface Published {
   /** Temporary folder holding the vault copy and everything written. */
@@ -75,18 +81,35 @@ function filesUnder(root: string): string[] {
     .sort();
 }
 
-function publish(): Published {
+function requirePreprocessor(): void {
   if (!existsSync(PREPROCESSOR)) {
     throw new Error(
       `the syntax contract runs the preprocessor: build it first with ` +
         `"cargo build --release --manifest-path preprocessor/Cargo.toml" (no file at ${PREPROCESSOR})`
     );
   }
-  const work = mkdtempSync(join(tmpdir(), 'syntax-contract-'));
+}
+
+/**
+ * Copies the vault into `work` and returns the folder to publish. The notes
+ * that make the build stop are left out, but for `withNote`: one such note
+ * stops the run for every row.
+ */
+function copyVault(work: string, withNote?: SyntaxRow): string {
   const notes = join(work, 'notes');
-  const content = join(work, 'content');
-  cpSync(VAULT, notes, { recursive: true });
+  const leftOut = new Set(
+    stopping.filter((row) => row !== withNote).map((row) => join(VAULT, `${row.id}.md`))
+  );
+  cpSync(VAULT, notes, { recursive: true, filter: (source) => !leftOut.has(resolve(source)) });
   for (const note of GENERATED_NOTES) writeFileSync(join(notes, note.name), note.body);
+  return notes;
+}
+
+function publish(): Published {
+  requirePreprocessor();
+  const work = mkdtempSync(join(tmpdir(), 'syntax-contract-'));
+  const notes = copyVault(work);
+  const content = join(work, 'content');
 
   const run = spawnSync(PREPROCESSOR, [notes, content], { encoding: 'utf8' });
   if (run.status !== 0) {
@@ -176,6 +199,41 @@ async function judge(row: SyntaxRow, published: Published): Promise<string[]> {
   return failures;
 }
 
+/**
+ * The checks of a row with `stops` that do not hold. Empty means the build
+ * refuses the note the way the row says: the vault that publishes without
+ * the note ends with exit 1 once the note is in it, the build says what the
+ * row expects and names no other note, and nothing is written.
+ */
+function judgeStop(row: SyntaxRow): string[] {
+  requirePreprocessor();
+  const work = mkdtempSync(join(tmpdir(), 'syntax-contract-stop-'));
+  try {
+    const notes = copyVault(work, row);
+    const content = join(work, 'content');
+    const run = spawnSync(PREPROCESSOR, [notes, content], { encoding: 'utf8' });
+    const failures: string[] = [];
+
+    if (run.status !== 1) failures.push(`the build ended with exit ${run.status}, not 1`);
+    for (const pattern of row.stops ?? []) {
+      if (!pattern.test(run.stderr)) failures.push(`the build did not say ${pattern}`);
+    }
+    // A finding in another note would mean the rest of the vault no longer
+    // publishes: the stop would not be this note's doing.
+    const own = `${sep}${row.id}.md: `;
+    const others = run.stderr
+      .split('\n')
+      .filter((line) => /^PUB\d+ /.test(line) && !line.includes(own));
+    if (others.length > 0) failures.push(`the build stopped at other notes:\n${others.join('\n')}`);
+    if (existsSync(content) && filesUnder(content).length > 0) {
+      failures.push(`the stopped build wrote ${filesUnder(content).join(', ')}`);
+    }
+    return failures;
+  } finally {
+    if (!KEEP) rmSync(work, { recursive: true, force: true });
+  }
+}
+
 describe('the table itself', () => {
   test('every row is well formed', () => {
     const problems: string[] = [];
@@ -205,6 +263,11 @@ describe('the table itself', () => {
         problems.push(`${row.id}: unjudged rows carry no checks`);
       }
       if (!row.unjudged && checks.length === 0) problems.push(`${row.id}: no checks`);
+      if (row.stops) {
+        // The note is not published, so there is no page to check.
+        if (checks.length > 1) problems.push(`${row.id}: "stops" stands alone`);
+        if (row.stops.length === 0) problems.push(`${row.id}: "stops" expects nothing`);
+      }
 
       for (const key of PATTERN_KEYS) {
         for (const pattern of row[key] ?? []) {
@@ -277,7 +340,7 @@ describe('Obsidian syntax on the published site', () => {
   test.each(judged.map((row) => [row.id, row.name, row] as const))(
     '%s %s',
     async (_id, _name, row) => {
-      const failures = await judge(row, published);
+      const failures = row.stops ? judgeStop(row) : await judge(row, published);
       if (row.status === 'same') {
         expect(failures, `${row.id} no longer matches Obsidian`).toEqual([]);
       } else {

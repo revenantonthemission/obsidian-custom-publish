@@ -7,9 +7,14 @@
 //! classified by `visibility` (BR2.2). Every finding of BR2.2–BR2.6 is
 //! collected in one batch, sorted by (path, code, other path) and reported
 //! before anything is stamped or written (BR2.7).
+//!
+//! The same batch holds what stops a run in the text of a note (`stops.rs`):
+//! a link or an embed that names no published note, and a notation that the
+//! site cannot show.
 
 use std::collections::HashMap;
 
+use crate::stops::Stop;
 use crate::syntax::TRANSCLUSION_RE;
 use crate::transform::{masked_body, transform_outside_fences};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex};
@@ -65,6 +70,11 @@ pub enum DiagnosticCode {
     Pub008,
     /// Transclusion of a site page.
     Pub009,
+    /// A link or an embed names a note that is not published.
+    Pub010,
+    /// A notation whose result the site cannot show: a search query block,
+    /// a Bases block, an embed of a canvas or of a base.
+    Pub011,
 }
 
 impl DiagnosticCode {
@@ -78,6 +88,8 @@ impl DiagnosticCode {
             DiagnosticCode::Pub007 => "PUB007",
             DiagnosticCode::Pub008 => "PUB008",
             DiagnosticCode::Pub009 => "PUB009",
+            DiagnosticCode::Pub010 => "PUB010",
+            DiagnosticCode::Pub011 => "PUB011",
         }
     }
 }
@@ -146,6 +158,7 @@ impl PublicationCatalog {
         check_homepage_cardinality(&index, &kinds, &mut diags);
         check_slug_clashes(&index, &kinds, &mut diags);
         check_embeds(&index, &kinds, &mut diags);
+        check_text(&index, &kinds, &mut diags);
 
         if !diags.is_empty() {
             sort_diagnostics(&mut diags);
@@ -389,6 +402,41 @@ fn check_embeds(
             }
             line.to_string()
         });
+    }
+}
+
+/// What stops a run in the text of a published note (`stops.rs`): a link or
+/// an embed that names no published note is PUB010, and a notation that the
+/// site cannot show is PUB011. One finding for each way it is written in the
+/// note, in the order the note has them.
+///
+/// Every note is read but the retired homepage note, which is never
+/// published. A name is looked up among all notes of the run, so a link to a
+/// site page or to the retired note is no finding: the transform writes the
+/// one as its words and the other as a link to `/` (BR3.1–BR3.3).
+fn check_text(
+    index: &VaultIndex,
+    kinds: &[Option<EntryKind>],
+    diags: &mut Vec<PublicationDiagnostic>,
+) {
+    for (note, kind) in index.posts.iter().zip(kinds) {
+        if *kind == Some(EntryKind::RetiredHomepage) {
+            continue;
+        }
+        for found in crate::stops::find(index, &note.raw_content) {
+            let code = match found.stop {
+                Stop::MissingLink | Stop::MissingEmbed => DiagnosticCode::Pub010,
+                Stop::QueryBlock | Stop::BaseBlock | Stop::CanvasEmbed | Stop::BaseEmbed => {
+                    DiagnosticCode::Pub011
+                }
+            };
+            diags.push(PublicationDiagnostic {
+                code,
+                path: path_of(note),
+                other_path: None,
+                detail: found.detail(),
+            });
+        }
     }
 }
 

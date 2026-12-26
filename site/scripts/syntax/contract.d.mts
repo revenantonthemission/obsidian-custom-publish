@@ -33,6 +33,11 @@ export interface SyntaxRow {
   readonly hides?: boolean;
   readonly json?: readonly JsonCheck[];
   readonly warns?: readonly RegExp[];
+  /**
+   * The note makes the build stop: patterns the stderr of that run must
+   * match. A row with `stops` carries no other check.
+   */
+  readonly stops?: readonly RegExp[];
   /** Patterns the note's own text must match. Not a check of the output. */
   readonly source?: readonly RegExp[];
 }

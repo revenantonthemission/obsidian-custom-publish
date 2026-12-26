@@ -47,7 +47,11 @@ function noteLink(row) {
 
 /** What the tables put after a row's name. */
 function marksOf(row) {
-  return (row.restsOn ? ' (도움말 밖)' : '') + (row.unjudged ? ' (판정 밖)' : '');
+  return (
+    (row.stops ? ' (발행을 멈춤)' : '') +
+    (row.restsOn ? ' (도움말 밖)' : '') +
+    (row.unjudged ? ' (판정 밖)' : '')
+  );
 }
 
 function familiesOf(list) {

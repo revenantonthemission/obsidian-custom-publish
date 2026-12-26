@@ -429,7 +429,9 @@ fn unreadable_vault_is_a_blocker() {
 
 // ----------------------------------------------------------- properties
 
-/// Brute-force reference for PUB008 and PUB009 over a note list (BR2.4, BR2.6).
+/// Brute-force reference for PUB008, PUB009 and PUB010 over a note list
+/// (BR2.4, BR2.6, and the rule that an embed of a note that is not there
+/// stops the run).
 fn reference(notes: &[PostMeta]) -> Vec<(DiagnosticCode, String, Option<String>)> {
     let path = |n: &PostMeta| n.file_path.display().to_string();
     let is_page = |n: &PostMeta| n.source == NoteSource::Pages;
@@ -464,6 +466,25 @@ fn reference(notes: &[PostMeta]) -> Vec<(DiagnosticCode, String, Option<String>)
                 let name = inner.split('#').next().unwrap().trim();
                 if page_titles.contains(&name) {
                     expected.push((DiagnosticCode::Pub009, path(note), None));
+                }
+            }
+        }
+    }
+
+    // An embed whose name no note has: one finding for each way a note
+    // writes it.
+    let titles: Vec<&str> = notes.iter().map(|n| n.title.as_str()).collect();
+    for note in notes {
+        let mut written: Vec<&str> = Vec::new();
+        for line in note.raw_content.lines() {
+            for word in line.split("![[").skip(1) {
+                let Some(inner) = word.split_once("]]").map(|(t, _)| t) else {
+                    continue;
+                };
+                let name = inner.split('#').next().unwrap().trim();
+                if !titles.contains(&name) && !written.contains(&inner) {
+                    written.push(inner);
+                    expected.push((DiagnosticCode::Pub010, path(note), None));
                 }
             }
         }
@@ -510,7 +531,7 @@ proptest! {
     #![proptest_config(ProptestConfig { cases: 64, ..ProptestConfig::default() })]
 
     /// NFR4.5 / BR2.4 / BR2.6: on up to 500 notes the catalog reports exactly
-    /// the PUB008 and PUB009 findings a brute-force pairwise check finds, in
+    /// the PUB008, PUB009 and PUB010 findings a brute-force check finds, in
     /// the sorted order.
     #[test]
     fn clash_and_embed_checks_match_a_brute_force_reference(notes in arb_notes()) {
