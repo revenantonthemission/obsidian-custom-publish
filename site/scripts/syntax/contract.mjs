@@ -818,8 +818,7 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '표에 단 블록 ID ![[노트#^id]]',
     kind: 'core',
-    status: 'gap',
-    today: '표가 실리지 않고 `노트#^id` 글자만 나옵니다.',
+    status: 'same',
     html: [/<table/, /표 안 값/],
     noHtml: [/Target Note#/],
   },
@@ -956,6 +955,16 @@ export const rows = Object.freeze([
     html: [/섹션 하나의 내용/, /폴더 안 노트의 내용/],
     noHtml: [/target note/, /NESTED TARGET/],
   },
+  {
+    id: 'e32',
+    family: '임베드',
+    name: '인용에 단 블록 ID ![[노트#^id]]',
+    kind: 'core',
+    status: 'same',
+    html: [/<blockquote>/, /인용 블록 문장/],
+    noHtml: [/Target Note#/],
+    noText: [/\^quote-block/],
+  },
 
   // ── 블록 ID
   {
@@ -972,10 +981,10 @@ export const rows = Object.freeze([
     family: '블록 ID',
     name: '표 아래 따로 쓴 ^id',
     kind: 'core',
-    status: 'gap',
-    today: '블록 ID로 잡히지 않고 `^id`가 문단으로 보입니다.',
-    html: [/id="\^table-id"/],
+    status: 'same',
+    html: [/<div id="\^table-id"><\/div>\s*<div class="table-wrapper">/],
     noHtml: [/<p>\^table-id<\/p>/],
+    noText: [/\^table-id/],
   },
   {
     id: 'f03',
@@ -985,6 +994,32 @@ export const rows = Object.freeze([
     status: 'same',
     html: [/id="\^item-id"/],
     noHtml: [/\^item-id<\/li>/],
+  },
+  {
+    id: 'f04',
+    family: '블록 ID',
+    name: '목록, 인용, 콜아웃 아래 따로 쓴 ^id',
+    kind: 'core',
+    status: 'same',
+    html: [
+      /<div id="\^list-id"><\/div>\s*<ul>/,
+      /<div id="\^quote-id"><\/div>\s*<blockquote>/,
+      /<div id="\^callout-id"><\/div>\s*<div class="callout/,
+    ],
+    text: [/항목 둘/, /인용한 글/, /콜아웃 본문/],
+    noText: [/\^list-id/, /\^quote-id/, /\^callout-id/],
+  },
+  {
+    id: 'f05',
+    family: '블록 ID',
+    name: '코드 블록, 수식 블록 아래 따로 쓴 ^id',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/id="\^code-id"/, /id="\^eq-id"/, /katex-display/],
+    noHtml: [/katex-error/],
+    text: [/const b = 2/],
+    noText: [/\^code-id/, /\^eq-id/],
   },
 
   // ── 인용·콜아웃

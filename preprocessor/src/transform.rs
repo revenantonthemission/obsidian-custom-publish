@@ -280,8 +280,16 @@ pub(crate) fn masked_body(raw: &str) -> (CodeMask, String) {
     // build an index by hand, as tests do, still get them removed here.
     let body = strip_comments(&body);
     let mut mask = CodeMask::default();
-    let body = mask.hide(&body);
+    let body = hidden(&mut mask, &body);
     (mask, body)
+}
+
+/// `body` as the passes read it, the note's own or one that it embeds: its
+/// code and math taken out by `mask`. A block that a line of its own names
+/// gets its anchor first (`blocks.rs`), while the text is still as written:
+/// which lines such a block is cannot be read once code and math are out.
+fn hidden(mask: &mut CodeMask, body: &str) -> String {
+    mask.hide(&crate::blocks::with_anchors(body))
 }
 
 /// Remove YAML frontmatter delimited by `---`.
@@ -589,7 +597,8 @@ fn markdown_asset_url(url: &str, filename: &str) -> String {
 /// with the referenced content.
 ///
 /// - Full-note transclusions inline the entire body.
-/// - Block transclusions inline just the paragraph carrying the `^block-id` annotation.
+/// - Block transclusions inline the block that the `^block-id` names: the line
+///   that ends with it, or the whole block before a line that holds only it.
 /// - Heading transclusions inline everything from the heading to the next heading
 ///   of the same or higher level.
 ///
@@ -600,7 +609,8 @@ fn markdown_asset_url(url: &str, filename: &str) -> String {
 /// The text brought in has its code taken out by the same `mask` as the note
 /// that embeds it, so the later passes leave that code alone too. For a whole
 /// note and for a section the code is read from the embedded note as a whole,
-/// not from the piece brought in. A block is one line and is read on its own.
+/// not from the piece brought in. A block is read on its own: it is one line,
+/// or one whole block of the embedded note's top level.
 fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask) -> String {
     transform_outside_fences(content, |line| {
         TRANSCLUSION_RE
@@ -615,12 +625,19 @@ fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask)
                 let heading_shown = caps.get(3).map(|m| m.as_str().trim());
 
                 if let Some(block_id) = block_id {
-                    // Block transclusion: inline the specific paragraph
+                    // Block transclusion: inline the block that the id names
                     if let Some(target_idx) = target
                         && let Some(blocks) = index.block_map.get(&index.posts[target_idx].title)
                         && let Some(text) = blocks.get(block_id)
                     {
-                        return links_from(&mask.hide(text), index, target_idx);
+                        let brought = links_from(&mask.hide(text), index, target_idx);
+                        // A table, a list or a quote stands on lines of its
+                        // own, whatever shares the line with the embed.
+                        return if brought.contains('\n') {
+                            format!("\n\n{brought}\n\n")
+                        } else {
+                            brought
+                        };
                     }
                     format!("{name_shown}#^{block_id}")
                 } else if let Some(heading_shown) = heading_shown {
@@ -628,7 +645,7 @@ fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask)
                     let heading = mask.restore(heading_shown);
                     if let Some(target_idx) = target {
                         let target_content = &index.posts[target_idx].raw_content;
-                        let body = mask.hide(&strip_frontmatter(target_content));
+                        let body = hidden(mask, &strip_frontmatter(target_content));
                         match heading_section(&body, &heading, mask) {
                             Some(section) => links_from(&section, index, target_idx),
                             None => {
@@ -642,7 +659,7 @@ fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask)
                 } else if let Some(target_idx) = target {
                     // Full-note transclusion
                     let target_content = &index.posts[target_idx].raw_content;
-                    let body = mask.hide(&strip_frontmatter(target_content));
+                    let body = hidden(mask, &strip_frontmatter(target_content));
                     links_from(&body, index, target_idx)
                 } else {
                     name_shown.to_string()

@@ -1,3 +1,4 @@
+pub(crate) mod blocks;
 pub mod boundary;
 pub mod catalog;
 pub mod code;

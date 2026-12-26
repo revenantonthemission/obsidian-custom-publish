@@ -215,6 +215,60 @@ struct Found {
 
 /// Read `text`, a note body or a part of one (no frontmatter).
 pub(crate) fn reading(text: &str) -> Reading {
+    settled(text).0
+}
+
+/// A block of the top level of a text: not inside a quote, a list item or
+/// a footnote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct TopBlock {
+    /// Its lines, by their index in the text.
+    pub lines: Range<usize>,
+    /// The block is a paragraph.
+    pub paragraph: bool,
+}
+
+/// The blocks of the top level of `text`, in order, as the parse saw them
+/// that settled the reading.
+///
+/// A block of math is one block here, with the blank lines it holds, and it
+/// ends where the reading says it ends. A parser that reads the text as it
+/// is written ends the paragraph of a `$$` at the first blank line. So
+/// whoever needs to know which lines a block is asks here.
+pub(crate) fn top_level_blocks(text: &str) -> Vec<TopBlock> {
+    let (_, copy) = settled(text);
+    // Same length as the copy.
+    let parsed = fence_tabs_as_spaces(&copy.text);
+    let lines_of = |range: &Range<usize>| {
+        line_of(&copy.starts, range.start)..line_of(&copy.starts, last_byte(range)) + 1
+    };
+    let mut blocks = Vec::new();
+    let mut depth = 0usize;
+    for (event, range) in Parser::new_ext(&parsed, parser_options()).into_offset_iter() {
+        match event {
+            Event::Start(tag) => {
+                if depth == 0 {
+                    blocks.push(TopBlock {
+                        lines: lines_of(&range),
+                        paragraph: matches!(tag, Tag::Paragraph),
+                    });
+                }
+                depth += 1;
+            }
+            Event::End(_) => depth = depth.saturating_sub(1),
+            // A rule has no start and no end.
+            Event::Rule if depth == 0 => blocks.push(TopBlock {
+                lines: lines_of(&range),
+                paragraph: false,
+            }),
+            _ => {}
+        }
+    }
+    blocks
+}
+
+/// The reading of `text`, and the copy that the last parse read.
+fn settled(text: &str) -> (Reading, Copy) {
     let mut found = Found::default();
     let mut rounds = 0;
     loop {
@@ -263,7 +317,7 @@ pub(crate) fn reading(text: &str) -> Reading {
             continue;
         }
         if round.not_math.is_empty() {
-            return round.reading;
+            return (round.reading, copy);
         }
         if again {
             // The first span of each stretch only: giving up its opening `$`
@@ -303,7 +357,7 @@ pub(crate) fn reading(text: &str) -> Reading {
                 .iter()
                 .any(|span| span.start <= piece.start && piece.end <= span.end)
         });
-        return round.reading;
+        return (round.reading, copy);
     }
 }
 

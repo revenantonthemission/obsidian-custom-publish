@@ -98,12 +98,16 @@ fn extract_headings(content: &str, mask: &CodeMask) -> Vec<String> {
 }
 
 /// Extract block ID annotations (`^block-id`) from markdown content.
-/// Returns a map of block_id -> the line text (without the `^block-id` suffix).
+/// Returns a map of block_id -> the text of the block.
 ///
-/// `content` is a body whose code `mask` has taken out, so `^word` at the
-/// end of a line of code names no block. The text kept is the line as
-/// written.
-fn extract_blocks(content: &str, mask: &CodeMask) -> HashMap<String, String> {
+/// An id at the end of a line names that line, and the text kept is the
+/// line as written, without the id. `content` is `body` with its code taken
+/// out by `mask`, so `^word` at the end of a line of code names no block.
+///
+/// An id on a line of its own names the block before it, a table, a list,
+/// a quote, and the text kept is that whole block (`blocks.rs`). It is read
+/// from `body`, the text as written.
+fn extract_blocks(body: &str, content: &str, mask: &CodeMask) -> HashMap<String, String> {
     let mut blocks = HashMap::new();
     for line in content.lines() {
         if let Some(cap) = BLOCK_ID_RE.captures(line) {
@@ -111,6 +115,10 @@ fn extract_blocks(content: &str, mask: &CodeMask) -> HashMap<String, String> {
             let text = mask.restore(BLOCK_ID_RE.replace(line, "").trim());
             blocks.insert(block_id, text);
         }
+    }
+    for named in crate::blocks::named_by_a_line(body) {
+        let text = crate::blocks::text_of(body, &named).to_string();
+        blocks.insert(named.id, text);
     }
     blocks
 }
@@ -319,7 +327,7 @@ fn read_note(
     let mut mask = CodeMask::default();
     let outside_code = mask.hide(body);
     let headings = extract_headings(&outside_code, &mask);
-    let blocks = extract_blocks(&outside_code, &mask);
+    let blocks = extract_blocks(body, &outside_code, &mask);
 
     let post = PostMeta {
         slug,
