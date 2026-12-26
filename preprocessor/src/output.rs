@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use crate::related::compute_related;
 use crate::search::build_search_index;
 use crate::transform::{AssetTarget, PAGE_ASSET_URL, POST_ASSET_URL, transform_note};
 use crate::types::{LinkGraph, PostMeta, VaultIndex};
+use crate::warnings::{self, Kind};
 
 /// Per-post metadata written to `meta/{slug}.json`.
 #[derive(Debug, Serialize)]
@@ -65,13 +67,54 @@ impl WriteSummary {
 /// Managed folders under OUTPUT. `homepage/` is legacy: no longer written,
 /// still cleaned so a tree from an older run converges (BR5.1; NFR5.14).
 const MANAGED_DIRS: [&str; 5] = ["posts", "meta", "assets", "pages", "homepage"];
-const MANAGED_FILES: [&str; 5] = [
+const MANAGED_FILES: [&str; 6] = [
     "graph.json",
     "search-index.json",
     "previews.json",
     "nav-tree.json",
     "manifest.json",
+    RUN_REPORT_FILE,
 ];
+
+/// The file under OUTPUT that says how the run went (`write_run_report`).
+/// It is removed with the other managed files when a write starts and is
+/// written last, so a report that is there describes the output it lies in.
+pub const RUN_REPORT_FILE: &str = "run-report.json";
+
+/// The run report: what a run has to say beyond its output.
+///
+/// The site never reads it and it is not published. The publish path reads
+/// it after the deploy and copies the counts into the publish record
+/// (`site/scripts/post-deploy-check.mjs`), which leaves the machine: so the
+/// report holds numbers and the fixed names of warning kinds, and no note
+/// name, path or text.
+#[derive(Debug, Serialize)]
+struct RunReport<'a> {
+    /// Format number. It goes up when a field changes its meaning.
+    schema: u32,
+    /// How many warnings of each kind the run gave, by the name of the kind
+    /// (`warnings::Kind::name`). Every kind is listed, also with 0.
+    warnings: &'a BTreeMap<&'static str, usize>,
+}
+
+/// The run report as it is written to `run-report.json`.
+pub fn run_report_json(warnings: &BTreeMap<&'static str, usize>) -> serde_json::Result<String> {
+    serde_json::to_string_pretty(&RunReport {
+        schema: 1,
+        warnings,
+    })
+}
+
+/// Write the run report into OUTPUT. `main` calls this last, after the
+/// output is written and the diagram check passed. A run that fails once it
+/// began to write leaves no report; one that stops before that leaves the
+/// earlier output and its report as they were. A report that cannot be
+/// written fails the run like any other output file (PUB007).
+pub fn write_run_report(output_dir: &Path, warnings: &BTreeMap<&'static str, usize>) -> Result<()> {
+    let path = output_dir.join(RUN_REPORT_FILE);
+    let json = run_report_json(warnings).map_err(|e| pub007(&path, e))?;
+    fs::write(&path, json).map_err(|e| pub007(&path, e))
+}
 
 /// Write failure as a PUB007 diagnostic-shaped error (NFR-U2-005). The caller
 /// prints the message verbatim to stderr and exits 1.
@@ -316,16 +359,22 @@ fn copy_referenced_images<'a>(
         };
         match fs::copy(&src, &dest) {
             Ok(_) => manifest.push(format!("{manifest_prefix}/{image_filename}")),
-            Err(e) => eprintln!(
-                "warning: failed to copy image {} -> {}: {e}",
-                src.display(),
-                dest.display()
+            Err(e) => warnings::warn(
+                Kind::Attachment,
+                format_args!(
+                    "warning: failed to copy image {} -> {}: {e}",
+                    src.display(),
+                    dest.display()
+                ),
             ),
         }
     }
     for image_filename in missing {
         if !dest_dir.join(image_filename).exists() {
-            eprintln!("warning: attachment not found: {image_filename}{origin}");
+            warnings::warn(
+                Kind::Attachment,
+                format_args!("warning: attachment not found: {image_filename}{origin}"),
+            );
         }
     }
 }
