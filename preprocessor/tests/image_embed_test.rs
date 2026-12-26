@@ -21,8 +21,8 @@ fn test_image_embed_basic() {
     let post_idx = index.slug_map["post-with-transclusion"];
     let result = transform_content(&index, post_idx);
     assert!(
-        result.contains(r#"<img src="/assets/test-image.png" alt="" />"#),
-        "Expected basic image embed tag, got:\n{result}"
+        result.contains("![](/assets/test-image.png)"),
+        "Expected a Markdown image for the basic embed, got:\n{result}"
     );
 }
 
@@ -32,8 +32,8 @@ fn test_image_embed_with_width() {
     let post_idx = index.slug_map["post-with-transclusion"];
     let result = transform_content(&index, post_idx);
     assert!(
-        result.contains(r#"width="300""#),
-        "Expected width attribute, got:\n{result}"
+        result.contains(r"![\|300](/assets/test-image.png)"),
+        "Expected the width behind a bar in the image text, got:\n{result}"
     );
 }
 
@@ -43,8 +43,8 @@ fn test_image_embed_with_dimensions() {
     let post_idx = index.slug_map["post-with-transclusion"];
     let result = transform_content(&index, post_idx);
     assert!(
-        result.contains(r#"width="300" height="200""#),
-        "Expected width and height attributes, got:\n{result}"
+        result.contains(r"![\|300x200](/assets/test-image.png)"),
+        "Expected the width and height behind a bar in the image text, got:\n{result}"
     );
 }
 
@@ -54,8 +54,8 @@ fn test_image_embed_with_caption() {
     let post_idx = index.slug_map["post-with-transclusion"];
     let result = transform_content(&index, post_idx);
     assert!(
-        result.contains(r#"<img src="/assets/test-image.png" alt="A test caption" />"#),
-        "Expected a caption alt attribute, got:\n{result}"
+        result.contains("![A test caption](/assets/test-image.png)"),
+        "Expected the caption as the image text, got:\n{result}"
     );
 }
 

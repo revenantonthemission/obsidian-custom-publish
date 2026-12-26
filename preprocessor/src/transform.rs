@@ -498,10 +498,23 @@ fn inject_block_anchors(content: &str) -> String {
 }
 
 /// Convert `![[image.png]]`, `![[image.png|300]]`, `![[image.png|300x200]]`,
-/// and `![[image.png|caption]]` embeds to HTML `<img>` tags.
+/// and `![[image.png|caption]]` embeds to Markdown images.
 ///
-/// A numeric pipe value is a width or `widthxheight`; any other value is the
-/// image's alt text, which the site renders as a caption.
+/// A Markdown image is text of its line like any other, so the line that
+/// follows it is still read as Markdown. An `<img>` tag alone on its line
+/// starts a block of HTML instead, which takes the next line with it: there
+/// a code span is no code any more and what it holds goes out as markup.
+///
+/// A numeric pipe value is a width or `widthxheight`. It stands at the end of
+/// the image's text behind a bar (`![\|300x200](…)`), where Obsidian reads
+/// the size of a Markdown image, and the site's renderer reads it there
+/// (`site/src/lib/image-size-syntax.ts`). Any other value is the image's alt
+/// text, which the site renders as a caption. The text is written so that
+/// Markdown reads it back letter for letter (`markdown_text`): a caption is
+/// not Markdown of the note, and the bar splits no table cell.
+///
+/// What follows a `#` after the file name (`![[image.png#invert]]`) stays
+/// behind the image's address as its fragment. The file is the same.
 ///
 /// The embed is reduced to its final file-name component for both the copy
 /// destination and the URL, so `![[../../x.png]]` can never point outside
@@ -513,40 +526,72 @@ fn convert_image_embeds(content: &str, url: &str, mask: &CodeMask) -> (String, V
     let result = transform_outside_fences(content, |line| {
         IMAGE_EMBED_RE
             .replace_all(line, |caps: &regex::Captures| {
-                // The file name and the caption go into attributes.
-                let target = mask.restore(&caps[1]);
+                // The file name and the caption are taken as written.
+                let target = mask.restore(&caps["file"]);
                 let Some(filename) = Path::new(&target).file_name().and_then(|n| n.to_str()) else {
                     return caps[0].to_string();
                 };
                 images.push(filename.to_string());
-                let src = format!("{url}/{}", html_escape(filename));
-                let suffix = caps.get(3).map(|m| mask.restore(m.as_str()));
-                let suffix = suffix.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                let tail = caps.name("tail").map(|m| mask.restore(m.as_str()));
+                let bar = caps.name("bar").map(|m| mask.restore(m.as_str()));
+                let bar = bar.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-                match suffix {
-                    Some(value) => match IMAGE_SIZE_RE.captures(value) {
-                        Some(size) => {
-                            let width = &size[1];
-                            match size.get(2) {
-                                Some(height) => format!(
-                                    r#"<img src="{src}" alt="" width="{width}" height="{}" />"#,
-                                    height.as_str()
-                                ),
-                                None => {
-                                    format!(r#"<img src="{src}" alt="" width="{width}" />"#)
-                                }
-                            }
-                        }
-                        None => format!(r#"<img src="{src}" alt="{}" />"#, html_escape(value)),
-                    },
-                    None => format!(r#"<img src="{src}" alt="" />"#),
-                }
+                let text = match bar {
+                    Some(size) if IMAGE_SIZE_RE.is_match(size) => format!(r"\|{size}"),
+                    Some(caption) => markdown_text(caption),
+                    None => String::new(),
+                };
+                let address = image_address(url, filename, tail.as_deref());
+                format!("![{text}]({address})")
             })
             .to_string()
     });
     images.sort();
     images.dedup();
     (result, images)
+}
+
+/// `text` written so that Markdown reads it back letter for letter: every
+/// ASCII punctuation character gets a backslash, which Markdown takes off
+/// again and which keeps the character from starting anything.
+fn markdown_text(text: &str) -> String {
+    let mut written = String::with_capacity(text.len() + 8);
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            written.push('\\');
+        }
+        written.push(ch);
+    }
+    written
+}
+
+/// The address of the image file `filename` under `url`, as the destination
+/// of a Markdown image, with the `tail` of the embed (`#invert`) as its
+/// fragment.
+fn image_address(url: &str, filename: &str, tail: Option<&str>) -> String {
+    let mut address = format!("{url}/{}", percent_encoded(filename));
+    let fragment = tail.map(|tail| tail.trim_start_matches('#').trim());
+    if let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) {
+        address.push('#');
+        address.push_str(&percent_encoded(fragment));
+    }
+    address
+}
+
+/// `text` with every ASCII character percent-encoded that is not a letter, a
+/// digit or one of `-._~`. Nothing in the result ends a Markdown link
+/// destination, starts an escape or a character reference in it, or means
+/// anything to a URL but a part of a path. Other characters stay as they are.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if !ch.is_ascii() || ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '~') {
+            encoded.push(ch);
+        } else {
+            encoded.push_str(&format!("%{:02X}", u32::from(ch)));
+        }
+    }
+    encoded
 }
 
 /// Rewrite local Markdown image sources (`![alt](file.png)`) to the note's
@@ -611,8 +656,8 @@ fn markdown_asset_url(url: &str, filename: &str) -> String {
 ///   of the same or higher level.
 ///
 /// Note: `convert_image_embeds` must run BEFORE this function in the pipeline,
-/// so image embeds (`![[file.png]]`) are already converted to `<img>` tags
-/// and won't match TRANSCLUSION_RE.
+/// so image embeds (`![[file.png]]`) are already Markdown images and won't
+/// match TRANSCLUSION_RE.
 ///
 /// The text brought in has its code taken out by the same `mask` as the note
 /// that embeds it, so the later passes leave that code alone too. For a whole
@@ -1556,27 +1601,29 @@ mod tests {
 
     // A pass may match text that holds code: a caption, an alias, a title.
     // What it writes into a tag is that text as written, escaped, never the
-    // mark, so the code cannot come back as markup.
+    // mark, so the code cannot come back as markup. An image is written as
+    // Markdown: there its text gets a backslash before every punctuation
+    // mark and its address a percent sign, so neither starts anything.
 
     #[test]
-    fn test_code_in_an_image_caption_is_escaped_into_the_alt_text() {
+    fn test_code_in_an_image_caption_is_written_as_text_of_the_image() {
         let (mask, mark) = hidden_code();
         let (content, _) =
             convert_image_embeds(&format!("![[a.png|{mark}]]"), POST_ASSET_URL, &mask);
         assert_eq!(
             mask.restore(&content),
-            format!(r#"<img src="/assets/a.png" alt="{CODE_AS_TEXT}" />"#)
+            r#"![\`\"\>\<script\>\`](/assets/a.png)"#
         );
     }
 
     #[test]
-    fn test_code_in_an_image_name_is_escaped_into_the_source() {
+    fn test_code_in_an_image_name_is_written_into_the_address_with_percent_signs() {
         let (mask, mark) = hidden_code();
         let (content, images) =
             convert_image_embeds(&format!("![[a{mark}.png]]"), POST_ASSET_URL, &mask);
         assert_eq!(
             mask.restore(&content),
-            format!(r#"<img src="/assets/a{CODE_AS_TEXT}.png" alt="" />"#)
+            "![](/assets/a%60%22%3E%3Cscript%3E%60.png)"
         );
         assert_eq!(images, ["a`\"><script>`.png"]);
     }
@@ -2082,10 +2129,7 @@ mod tests {
     fn test_page_namespace_rewrites_embeds_and_markdown_images() {
         let (embeds, embedded) =
             convert_image_embeds("![[a b.png|200]]", PAGE_ASSET_URL, &CodeMask::default());
-        assert_eq!(
-            embeds,
-            r#"<img src="/assets/pages/a b.png" alt="" width="200" />"#
-        );
+        assert_eq!(embeds, r"![\|200](/assets/pages/a%20b.png)");
         assert_eq!(embedded, vec!["a b.png".to_string()]);
         let (markdown, _) =
             convert_markdown_images("![x](p.png)", PAGE_ASSET_URL, &CodeMask::default());
@@ -2096,7 +2140,7 @@ mod tests {
     fn test_image_embed_with_dot_dot_keeps_the_file_name_only() {
         let (content, images) =
             convert_image_embeds("![[../../x.png]]", POST_ASSET_URL, &CodeMask::default());
-        assert_eq!(content, r#"<img src="/assets/x.png" alt="" />"#);
+        assert_eq!(content, "![](/assets/x.png)");
         assert_eq!(images, vec!["x.png".to_string()]);
     }
 
@@ -2109,8 +2153,96 @@ mod tests {
         );
         assert_eq!(
             content,
-            r#"<img src="/assets/figure.png" alt="그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다." />"#
+            r"![그림 7\.1\: 피벗 \$A\[r\] \= 4\$를 기준으로 재배치된다\.](/assets/figure.png)"
         );
+    }
+
+    /// What `convert_image_embeds` writes for `embed`, a post's image.
+    fn image_written_for(embed: &str) -> String {
+        convert_image_embeds(embed, POST_ASSET_URL, &CodeMask::default()).0
+    }
+
+    #[test]
+    fn test_an_image_embed_is_written_as_a_markdown_image() {
+        assert_eq!(image_written_for("![[a.png]]"), "![](/assets/a.png)");
+        assert_eq!(
+            image_written_for("![[a.png|설명]]"),
+            "![설명](/assets/a.png)"
+        );
+        // The line stays one line of text: what stands around the image and
+        // the line below it are read as Markdown.
+        assert_eq!(
+            image_written_for("앞 ![[a.png]] 뒤 `코드`"),
+            "앞 ![](/assets/a.png) 뒤 `코드`"
+        );
+    }
+
+    #[test]
+    fn test_an_image_size_stands_behind_a_bar_at_the_end_of_the_image_text() {
+        assert_eq!(
+            image_written_for("![[a.png|300]]"),
+            r"![\|300](/assets/a.png)"
+        );
+        assert_eq!(
+            image_written_for("![[a.png|300x200]]"),
+            r"![\|300x200](/assets/a.png)"
+        );
+        // Any digits are a size, and the site reads the same digits as one.
+        assert_eq!(image_written_for("![[a.png|0]]"), r"![\|0](/assets/a.png)");
+        // In a table the note writes the bar with a backslash. The bar that
+        // is written always has one, so it splits no cell.
+        assert_eq!(
+            image_written_for(r"| ![[a.png\|50]] |"),
+            r"| ![\|50](/assets/a.png) |"
+        );
+        // A caption that holds a bar keeps it, as text.
+        assert_eq!(
+            image_written_for("![[a.png|왼쪽 | 오른쪽]]"),
+            r"![왼쪽 \| 오른쪽](/assets/a.png)"
+        );
+    }
+
+    #[test]
+    fn test_an_image_tail_stays_behind_the_address() {
+        assert_eq!(
+            image_written_for("![[a.png#invert]]"),
+            "![](/assets/a.png#invert)"
+        );
+        assert_eq!(
+            image_written_for("![[a.png#invert|300]]"),
+            r"![\|300](/assets/a.png#invert)"
+        );
+        // A `#` and nothing behind it adds nothing.
+        assert_eq!(image_written_for("![[a.png#]]"), "![](/assets/a.png)");
+        let (_, images) =
+            convert_image_embeds("![[a.png#invert]]", POST_ASSET_URL, &CodeMask::default());
+        assert_eq!(images, ["a.png"]);
+    }
+
+    #[test]
+    fn test_an_image_address_keeps_letters_of_other_scripts_and_encodes_ascii_marks() {
+        assert_eq!(
+            image_written_for("![[화면 (1) #2.png]]"),
+            "![](/assets/화면%20%281%29%20%232.png)"
+        );
+        assert_eq!(
+            image_written_for("![[50%_a&b.png]]"),
+            "![](/assets/50%25_a%26b.png)"
+        );
+    }
+
+    #[test]
+    fn test_every_image_format_obsidian_accepts_is_an_image() {
+        let (content, images) = convert_image_embeds(
+            "![[photo.avif]] ![[scan.BMP|40]]",
+            POST_ASSET_URL,
+            &CodeMask::default(),
+        );
+        assert_eq!(
+            content,
+            r"![](/assets/photo.avif) ![\|40](/assets/scan.BMP)"
+        );
+        assert_eq!(images, ["photo.avif", "scan.BMP"]);
     }
 
     fn failure(lang: &str, slug: &str) -> DiagramFailure {
