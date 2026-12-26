@@ -15,23 +15,29 @@
 //! - wikilinks: a backtick inside a link target opens no code span, so
 //!   `[[Git#`git rebase` 사용법]]` stays one link.
 //!
-//! # Math is read twice
+//! # Math is read three times
 //!
-//! Readers do not agree on `$`. The parser here follows the strict rule: no
-//! space just inside the `$` signs, no digit after the closing one, and math
-//! only inside a paragraph. The site's renderer, and Obsidian as far as its
-//! help pages say, also take a line that starts with `$$` as the start of a
-//! block of math that runs to the next such line whatever lies between, and
-//! the site pairs any two runs of `$` of the same length. One reading turns
-//! the other's code into math or into plain text: a fence line inside a `$$`
-//! block opens no code block, and ``$5 and `code` and $10`` is one piece of
-//! math to the site.
+//! Readers do not agree on `$`, and what Obsidian does is not written down.
+//! The parser here follows a strict rule: no space just inside the `$`
+//! signs, the first `$` after the opening one closes the math, and math only
+//! inside a paragraph. Other readers, and Obsidian as far as its help pages
+//! say, also take a line that starts with `$$` as the start of a block of
+//! math that runs to the next such line whatever lies between, and some pair
+//! any two runs of `$` of the same length. One reading turns the other's
+//! code into math or into plain text: a fence line inside a `$$` block opens
+//! no code block, and ``$5 and `code` and $10`` is one piece of math to a
+//! reader that pairs any two `$`.
 //!
-//! So a text that holds a `$` is read a second time, the loose way
-//! (`loose_reading`). Each block and span says whether both readings see it
-//! (`agreed`), and code that only the loose reading sees is listed
-//! (`loose_only`). A pass that must not be wrong about code, the removal of
-//! hidden text above all, trusts only what both readings see.
+//! So a text that holds a `$` is read again, the loose way (`loose_reading`)
+//! and the way it is read for the site (`math.rs`, which adds the rule for
+//! amounts of money and reads blocks). Each block and span says whether
+//! every reading sees it (`agreed`), and code that only the loose reading
+//! sees is listed (`loose_only`). A pass that must not be wrong about code,
+//! the removal of hidden text above all, trusts only what all of them see.
+//!
+//! The passes that rewrite a note (`CodeMask`) and the site follow one
+//! reading, the one of `math.rs`: `math::for_the_site` writes every formula
+//! in the one form the site's renderer takes for math.
 //!
 //! # Other places where readers part ways
 //!
@@ -91,14 +97,21 @@ pub struct CodeMap {
     pub loose_only: Vec<Range<usize>>,
 }
 
-/// Find the code in `text`, which is a note body or a part of one (no
-/// frontmatter).
-pub fn code_map(text: &str) -> CodeMap {
+/// The extensions every reading of a note body in the preprocessor runs
+/// with (see the top of this file), so that all of them see the same blocks.
+pub(crate) fn parser_options() -> Options {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_FOOTNOTES);
     options.insert(Options::ENABLE_MATH);
     options.insert(Options::ENABLE_WIKILINKS);
+    options
+}
+
+/// Find the code in `text`, which is a note body or a part of one (no
+/// frontmatter).
+pub fn code_map(text: &str) -> CodeMap {
+    let options = parser_options();
 
     let mut map = CodeMap::default();
     let mut open_block: Option<CodeBlock> = None;
@@ -148,6 +161,7 @@ pub fn code_map(text: &str) -> CodeMap {
 
     if text.contains('$') {
         compare_with_loose_reading(text, &mut map);
+        compare_with_the_reading_for_the_site(text, &mut map);
     }
     map
 }
@@ -163,7 +177,7 @@ pub fn code_map(text: &str) -> CodeMap {
 /// position in one is the same position in the other. Nothing else changes
 /// for the parser: white space after an opening fence was never part of its
 /// words, and inside a block the line is code either way.
-fn fence_tabs_as_spaces(text: &str) -> Cow<'_, str> {
+pub(crate) fn fence_tabs_as_spaces(text: &str) -> Cow<'_, str> {
     if !text.contains('\t') {
         return Cow::Borrowed(text);
     }
@@ -316,59 +330,56 @@ fn cell_around(text: &str, line: &Range<usize>, at: usize, count_pairs: bool) ->
 const MASK_OPEN: char = '\u{FDD0}';
 const MASK_CLOSE: char = '\u{FDD1}';
 
-/// Code taken out of a text while passes that do not know what code is run
+/// Code and math taken out of a text while passes that know neither run
 /// over it.
 ///
 /// The passes of `transform.rs` find Obsidian syntax with patterns, line by
-/// line. Run over a note as written they find it inside code too: a link in
-/// a code block becomes an `<a>` tag, which the reader then sees as text. So
-/// the code leaves first (`hide`), each piece replaced by a mark that no
-/// pattern matches, and comes back when the passes are done (`restore`).
+/// line. Run over a note as written they find it inside code and inside
+/// math too: a link in a code block becomes an `<a>` tag, which the reader
+/// then sees as text, and `$a == b$ and $c == d$` gets a highlight from one
+/// formula into the next. So code and math leave first (`hide`), each piece
+/// replaced by a mark that no pattern matches, and come back when the passes
+/// are done (`restore`).
 ///
-/// What leaves: the lines of every code block, fenced or indented, and every
-/// code span outside a caption (`CodeSpan::in_caption`). What stays: the
-/// fence lines, because a pass reads the language from them, and the quote
-/// markers and the indentation in front of a line of code, because a pass
-/// tells a quote, a callout or a list item by them. Every line of code gets a
-/// mark of its own, so the text keeps its lines.
+/// What leaves: the lines of every code block, fenced or indented; every
+/// code span outside a caption (`CodeSpan::in_caption`); the lines between
+/// the `$$` lines of a block of math, and the math that shares a line with
+/// one of those `$$`; every span of math outside a caption, with its `$`
+/// signs. What stays: the fence lines and the `$$` of a block, because a
+/// pass reads the language from a fence, and the quote markers and the
+/// indentation in front of a line, because a pass tells a quote, a callout
+/// or a list item by them. Every line gets a mark of its own, so the text
+/// keeps its lines.
 ///
 /// One mask can hide several texts, the note and the notes it embeds, and
 /// restores all of them at once.
 ///
-/// The code is the code of the strict reading (see "Math is read twice").
-/// Code that only the loose reading sees stays in the text, where a pass may
-/// change it. That takes a note that mixes `$` and backticks in a way the two
-/// readings part on, and what goes wrong is how a line of code looks, not
-/// what is published.
+/// Where code and math are is the reading of `math.rs`: what the site will
+/// read once `math::for_the_site` has gone over the finished text. It is not
+/// `code_map`, which answers a different question for the removal of hidden
+/// text: what is code to every reader of the note as it is written.
 #[derive(Debug, Default)]
 pub struct CodeMask {
     pieces: Vec<String>,
 }
 
 impl CodeMask {
-    /// Take the code out of `text`, a note body or a part of one. A mark
-    /// character that `text` already holds is dropped first, so every mark in
-    /// the result is one that this mask wrote.
+    /// Take the code and the math out of `text`, a note body or a part of
+    /// one. A mark character that `text` already holds is dropped first, so
+    /// every mark in the result is one that this mask wrote.
     pub fn hide(&mut self, text: &str) -> String {
         let text = without_marks(text);
-        let map = code_map(&text);
+        let reading = crate::math::reading(&text);
 
-        let mut pieces = Vec::new();
-        for block in &map.blocks {
-            for range in &block.text {
-                line_pieces(&text, range.clone(), false, &mut pieces);
-            }
-        }
-        for span in map.spans.iter().filter(|span| !span.in_caption) {
-            line_pieces(&text, span.range.clone(), true, &mut pieces);
-        }
+        let mut pieces = reading.code;
+        pieces.extend(reading.math);
         pieces.sort_by_key(|piece| piece.start);
 
         let mut hidden = String::with_capacity(text.len());
         let mut at = 0;
         for piece in pieces {
-            // Code blocks and code spans do not overlap. A piece that starts
-            // inside the one before it stays in the text.
+            // Code and math do not overlap. A piece that starts inside the
+            // one before it stays in the text.
             if piece.start < at {
                 continue;
             }
@@ -383,8 +394,8 @@ impl CodeMask {
         hidden
     }
 
-    /// Put the code back. A mark that a pass copied comes back in every
-    /// copy. A mark character that is not part of a mark of this mask is
+    /// Put the code and the math back. A mark that a pass copied comes back
+    /// in every copy. A mark character that is not part of a mark of this mask is
     /// dropped.
     pub fn restore(&self, text: &str) -> String {
         let mut restored = String::with_capacity(text.len());
@@ -430,7 +441,12 @@ fn without_marks(text: &str) -> std::borrow::Cow<'_, str> {
 /// the paragraph's container, which are not code and stay outside the piece.
 /// The lines of a code block need no such care: the parser reports them
 /// without what belongs to the container.
-fn line_pieces(text: &str, range: Range<usize>, span: bool, pieces: &mut Vec<Range<usize>>) {
+pub(crate) fn line_pieces(
+    text: &str,
+    range: Range<usize>,
+    span: bool,
+    pieces: &mut Vec<Range<usize>>,
+) {
     let mut start = range.start;
     for (index, line) in text[range].split_inclusive('\n').enumerate() {
         let code = line.trim_end_matches(['\n', '\r']);
@@ -486,6 +502,39 @@ fn compare_with_loose_reading(text: &str, map: &mut CodeMap) {
     map.loose_only.sort_by_key(|range| range.start);
 }
 
+/// Read `text` as it is read for the site (`math::reading`) and take the
+/// agreement away from the code which that reading sees as math or as plain
+/// text.
+///
+/// The strict reading and the loose one each pair the `$` signs from the
+/// first one on. That reading gives up a `$` that a digit follows and pairs
+/// the rest anew, so it can see math where the other two see a code span:
+/// in ``$a$1 `x` b$`` the math is ``$1 `x` b$``.
+fn compare_with_the_reading_for_the_site(text: &str, map: &mut CodeMap) {
+    let reading = crate::math::reading(text);
+    let is_code = |pieces: &[Range<usize>]| {
+        pieces.iter().all(|piece| {
+            reading
+                .code
+                .binary_search_by_key(&piece.start, |code| code.start)
+                .is_ok()
+        })
+    };
+    let mut pieces = Vec::new();
+    for block in map.blocks.iter_mut().filter(|block| block.fenced) {
+        pieces.clear();
+        for lines in &block.text {
+            line_pieces(text, lines.clone(), false, &mut pieces);
+        }
+        block.agreed &= is_code(&pieces);
+    }
+    for span in map.spans.iter_mut().filter(|span| !span.in_caption) {
+        pieces.clear();
+        line_pieces(text, span.range.clone(), true, &mut pieces);
+        span.agreed &= is_code(&pieces);
+    }
+}
+
 /// The code of a text when its math is read the loose way.
 struct Loose {
     /// Fenced code blocks as (first line, last line), sorted. Blocks of math
@@ -498,7 +547,7 @@ struct Loose {
 /// A character put next to a rewritten `$`. It keeps the rewritten run apart
 /// from real backticks around it and keeps it from opening a code fence at
 /// the start of a line. A noncharacter: plain text to the parser.
-const GUARD: char = '\u{FDD2}';
+pub(crate) const GUARD: char = '\u{FDD2}';
 
 /// Read `text` with its math taken the loose way.
 ///
@@ -638,7 +687,7 @@ fn loose_reading(text: &str, strict: &CodeMap) -> Loose {
 
 /// Where the content of `line` starts once its quote markers, list markers
 /// and footnote label are passed: the place where a block may start.
-fn flow_start(line: &str) -> usize {
+pub(crate) fn flow_start(line: &str) -> usize {
     let bytes = line.as_bytes();
     let mut at = 0;
     loop {
@@ -675,7 +724,7 @@ fn flow_start(line: &str) -> usize {
 }
 
 /// The length of the longest run of `marker` in `text`.
-fn longest_run(text: &str, marker: u8) -> usize {
+pub(crate) fn longest_run(text: &str, marker: u8) -> usize {
     let mut longest = 0;
     let mut current = 0;
     for byte in text.bytes() {
@@ -696,14 +745,14 @@ fn line_starts(text: &str) -> Vec<usize> {
 }
 
 /// The index of the line that holds `at`, given where the lines start.
-fn line_of(starts: &[usize], at: usize) -> usize {
+pub(crate) fn line_of(starts: &[usize], at: usize) -> usize {
     starts
         .partition_point(|start| *start <= at)
         .saturating_sub(1)
 }
 
 /// The last byte of a range that is not empty; its start otherwise.
-fn last_byte(range: &Range<usize>) -> usize {
+pub(crate) fn last_byte(range: &Range<usize>) -> usize {
     range.end.saturating_sub(1).max(range.start)
 }
 
@@ -905,6 +954,17 @@ mod tests {
         let (seen, loose_only) = readings("a `b`\n\n```\ncode\n```\n");
         assert_eq!(seen, [("`b`", true), ("```\ncode\n```", true)]);
         assert!(loose_only.is_empty());
+    }
+
+    #[test]
+    fn code_that_the_reading_for_the_site_takes_for_math() {
+        // A digit follows `$a$`, so its first `$` opens nothing, and the
+        // second one opens math that holds the backticks. The strict
+        // reading and the loose one stop at `$a$` and see a code span.
+        assert_eq!(readings("$a$1 `x` b$\n").0, [("`x`", false)]);
+        // Without the digit every reading sees the span.
+        assert_eq!(readings("$a$ `x` b$\n").0, [("`x`", true)]);
+        assert_eq!(readings("$5 and `x`\n").0, [("`x`", true)]);
     }
 
     #[test]

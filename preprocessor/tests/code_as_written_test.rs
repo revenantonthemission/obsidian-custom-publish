@@ -136,12 +136,15 @@ fn the_same_syntax_next_to_code_is_still_read() {
     assert_eq!(index.block_map["Note"].len(), 1);
 }
 
-/// A pass may match text that holds code: a callout title, a highlight. It
-/// writes that text into HTML as text, the way it did before code was told
-/// apart: escaped, backticks included.
+/// A pass may match text that holds code. Where it writes that text into a
+/// block of HTML, a callout title, the code is text of that block, the way
+/// it was before code was told apart: escaped, backticks included. Where
+/// the site reads the text as Markdown again, the body of a callout or what
+/// a highlight holds, the code is as the note has it: escaped there, a `<`
+/// would show as `&lt;`.
 #[test]
-fn code_inside_a_match_is_written_as_text() {
-    let note = "> [!note] `<b>` 쓰는 법\n> 본문의 `<b>`\n\n==강조 `<i>` 끝==\n";
+fn code_inside_a_match_is_written_for_the_one_who_reads_it() {
+    let note = "> [!note] `<b>` 쓰는 법\n> 본문의 `<b>`\n\n==강조 `<i>` & 끝==\n";
     let (_tmp, index) = vault(&[("Note.md", note)]);
     let out = body(&index, "note");
 
@@ -149,9 +152,8 @@ fn code_inside_a_match_is_written_as_text() {
         out.contains(r#"<div class="callout-title">`&lt;b&gt;` 쓰는 법</div>"#),
         "{out}"
     );
-    // The body of a callout is Markdown again: its code is as the note has it.
     assert!(out.contains("\n\n본문의 `<b>`\n\n"), "{out}");
-    assert!(out.contains("<mark>강조 `&lt;i&gt;` 끝</mark>"), "{out}");
+    assert!(out.contains("<mark>강조 `<i>` &amp; 끝</mark>"), "{out}");
 }
 
 const GUIDE: &str = "\

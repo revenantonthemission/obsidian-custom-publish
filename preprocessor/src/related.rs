@@ -17,7 +17,9 @@ const SCORE_SAME_HUB: i32 = 1;
 /// sharing at least one tag, link, or hub_parent are scored.
 ///
 /// Returns a `Vec<Vec<String>>` indexed the same as `VaultIndex.posts`.
-/// Each inner vec contains slugs of the top related posts (up to `limit`).
+/// Each inner vec contains slugs of the top related posts (up to `limit`),
+/// the best score first. Posts with the same score come in the order of
+/// their slugs, so the same vault gives the same lists on every run (BR5.6).
 pub fn compute_related(index: &VaultIndex, graph: &LinkGraph, limit: usize) -> Vec<Vec<String>> {
     let n = index.posts.len();
 
@@ -98,8 +100,16 @@ pub fn compute_related(index: &VaultIndex, graph: &LinkGraph, limit: usize) -> V
             }
         }
 
+        // `scores` is a hash map and gives its entries in an order of its
+        // own on every run. Left to that order, posts with the same score
+        // change places from run to run, and so does which of them the
+        // cut below keeps.
         let mut sorted: Vec<(usize, i32)> = scores.into_iter().collect();
-        sorted.sort_by(|a, b| b.1.cmp(&a.1));
+        sorted.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| index.posts[a.0].slug.cmp(&index.posts[b.0].slug))
+                .then(a.0.cmp(&b.0))
+        });
         sorted.truncate(limit);
 
         results.push(

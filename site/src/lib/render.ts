@@ -230,7 +230,8 @@ function rehypeImageCaption() {
 /**
  * Renders a caption's inline content. A caption arrives as plain text — an
  * image's alt text, or a diagram fence's `caption` parameter — so math such as
- * `$X_1$` needs its own pass to become typeset.
+ * `$X_1$` needs its own pass to become typeset. The preprocessor leaves a
+ * caption as the note has it, so here a single `$` still opens math.
  */
 const captionProcessor = unified()
   .use(remarkParse)
@@ -297,7 +298,11 @@ function createProcessor(homeSections: boolean) {
       // *[ABBR]: definition — hides the definition line and wraps occurrences
       // in <abbr title="...">.
       .use(remarkAbbr)
-      .use(remarkMath)
+      // Math is only what stands between `$$`. The preprocessor decides which
+      // `$` of a note are math and writes every formula that way
+      // (`preprocessor/src/math.rs`), so a single `$` here is a character: an
+      // amount of money, an address, a shell variable.
+      .use(remarkMath, { singleDollarTextMath: false })
       .use(remarkRehype, {
         allowDangerousHtml: true,
         // Korean names for the GFM footnote section and its back-references,

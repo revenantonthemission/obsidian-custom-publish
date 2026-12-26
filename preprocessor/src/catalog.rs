@@ -363,11 +363,23 @@ fn check_embeds(
         transform_outside_fences(&body, |line| {
             for caps in TRANSCLUSION_RE.captures_iter(line) {
                 let name = mask.restore(caps[1].trim());
-                let Some(target) = protected.get(name.as_str()) else {
+                // The note the transform would bring in for this name
+                // (`VaultIndex::resolve_name`): `![[page.md]]` and
+                // `![[PAGE]]` embed the same note as `![[Page]]`. A name
+                // that is a protected note's own name counts whatever the
+                // name resolves to.
+                let resolved =
+                    index
+                        .resolve_name(&name)
+                        .and_then(|idx| kinds[idx])
+                        .filter(|kind| {
+                            matches!(kind, EntryKind::SitePage | EntryKind::RetiredHomepage)
+                        });
+                let Some(target) = protected.get(name.as_str()).copied().or(resolved) else {
                     continue;
                 };
                 let matched = mask.restore(&caps[0]);
-                diags.push(embed_diagnostic(note, *target, &caps, &matched));
+                diags.push(embed_diagnostic(note, target, &caps, &matched));
             }
             line.to_string()
         });
