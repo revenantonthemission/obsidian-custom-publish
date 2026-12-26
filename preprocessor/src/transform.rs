@@ -253,10 +253,13 @@ pub fn transform_note(
         content
     };
     let content = inject_block_anchors(&content);
-    let content = convert_highlights(&content, &mask);
+    let content = convert_highlights(&content);
     let content = convert_callouts(&content, &mask);
     let content = render_diagram_blocks(&content, slug, assets, &mask);
     let content = mask.restore(&content);
+    // Last, over the text as the site will get it: every formula is written
+    // between `$$`, the only form the site's renderer takes for math.
+    let content = crate::math::for_the_site(&content);
     (content, images)
 }
 
@@ -377,9 +380,11 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
 /// original source text literal (BR3.5). The body is not escaped on this
 /// path (C4, NFR5.3).
 ///
-/// A `==` inside code is not a delimiter. Code inside a highlight is part of
-/// its body and is escaped with it.
-fn convert_highlights(content: &str, mask: &CodeMask) -> String {
+/// A `==` inside code or math is not a delimiter. Code and math inside a
+/// highlight come back as they were written: the site reads what stands
+/// between `<mark>` and `</mark>` as Markdown, so a `<` escaped inside code
+/// would show as `&lt;`, and one escaped inside math would break the formula.
+fn convert_highlights(content: &str) -> String {
     scan_highlight_spans(content, |body: &str| {
         let (stripped, class) = recognize_highlight_body(body);
         if stripped.is_empty() {
@@ -389,10 +394,7 @@ fn convert_highlights(content: &str, mask: &CodeMask) -> String {
         let class_attr = class
             .map(|c| format!(r#" class="{}""#, c.as_str()))
             .unwrap_or_default();
-        format!(
-            r#"<mark{class_attr}>{}</mark>"#,
-            html_escape(&mask.restore(&stripped))
-        )
+        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
     })
 }
 
@@ -1469,11 +1471,6 @@ mod tests {
         url: POST_ASSET_URL,
     };
 
-    /// The highlight pass over a text that holds no code.
-    fn convert_highlights(content: &str) -> String {
-        super::convert_highlights(content, &CodeMask::default())
-    }
-
     /// A mask that holds one piece of code, and the mark that stands for it.
     /// The code closes an attribute and opens a tag, which is what it would
     /// do if it came back inside one.
@@ -1837,12 +1834,14 @@ mod tests {
     }
 
     #[test]
-    fn test_code_in_a_highlight_is_escaped_with_its_body() {
+    fn test_code_in_a_highlight_comes_back_as_code() {
         let (mask, mark) = hidden_code();
-        let content = super::convert_highlights(&format!("==see {mark}=="), &mask);
+        let content = convert_highlights(&format!("==see {mark} & more=="));
+        // What stands between the two tags is Markdown to the site: code
+        // that was escaped with the body would show `&lt;` for `<`.
         assert_eq!(
             mask.restore(&content),
-            format!("<mark>see {CODE_AS_TEXT}</mark>")
+            "<mark>see `\"><script>` &amp; more</mark>"
         );
     }
 

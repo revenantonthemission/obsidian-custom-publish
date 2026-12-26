@@ -14,7 +14,7 @@
 
 use std::ops::Range;
 
-use pulldown_cmark::{Event, LinkType, Parser, Tag, TagEnd};
+use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
 use unicode_normalization::UnicodeNormalization;
 
 /// One inline link, `[text](destination "title")`, as it stands in a text.
@@ -42,20 +42,27 @@ struct Open {
     text_end: usize,
 }
 
-/// The inline links of `text`, a note body or a part of one, sorted by
-/// position. Images are not links. A link inside the text of another link
-/// cannot be (CommonMark), so the links do not overlap.
+/// The inline links of `text`, sorted by position. `text` is a note body or
+/// a part of one with its code and its math taken out (`CodeMask::hide`).
+/// Images are not links. A link inside the text of another link cannot be
+/// (CommonMark), so the links do not overlap.
+///
+/// Math is not read here. What is math was decided when it was taken out,
+/// and a `$` still in the text is a character: `[$5](a.md) and [$6](b.md)`
+/// is two links, where the parser's own rule for math would see one formula
+/// from the first `$` to the second.
 pub(crate) fn inline_links(text: &str) -> Vec<InlineLink> {
     if !text.contains("](") {
         return Vec::new();
     }
+    let mut options = crate::code::parser_options();
+    options.remove(Options::ENABLE_MATH);
     // Same length as `text`: every range below is a range of `text`.
     let parsed = crate::code::fence_tabs_as_spaces(text);
     let mut open: Vec<Open> = Vec::new();
     let mut links = Vec::new();
 
-    for (event, range) in Parser::new_ext(&parsed, crate::code::parser_options()).into_offset_iter()
-    {
+    for (event, range) in Parser::new_ext(&parsed, options).into_offset_iter() {
         match event {
             Event::Start(Tag::Link {
                 link_type,
@@ -295,13 +302,23 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_a_link_inside_code_math_or_raw_html() {
+    fn nothing_is_a_link_inside_code_or_raw_html() {
         assert!(links("`[글](Note.md)`").is_empty());
         assert!(links("```\n[글](Note.md)\n```").is_empty());
         assert!(links("    [글](Note.md)").is_empty());
-        assert!(links("$[글](Note.md)$").is_empty());
         assert!(links("<div>\n[글](Note.md)\n</div>").is_empty());
         assert!(links(r"\[글](Note.md)").is_empty());
+    }
+
+    #[test]
+    fn math_is_taken_out_before_links_are_read() {
+        // A `$` still in the text is a character.
+        assert_eq!(links("[$5](a.md) and [$6](b.md)").len(), 2);
+        assert_eq!(links("$[글](Note.md)$").len(), 1);
+        // The mask takes a formula out, and with it what the formula holds.
+        let mut mask = crate::code::CodeMask::default();
+        assert!(links(&mask.hide("$[글](Note.md)$")).is_empty());
+        assert_eq!(links(&mask.hide("[$5](a.md) and [$6](b.md)")).len(), 2);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 export type SyntaxKind = 'core' | 'setting' | 'policy' | 'site' | 'plugin';
 export type SyntaxStatus = 'same' | 'gap';
+export type SyntaxGround = 'stated' | 'port' | 'report' | 'known' | 'own';
 
 /** A check on a JSON file the preprocessor wrote: the array at `field`. */
 export interface JsonCheck {
@@ -18,6 +19,11 @@ export interface SyntaxRow {
   readonly status: SyntaxStatus;
   /** Gap rows only: what the site does instead. Markdown. */
   readonly today?: string;
+  /**
+   * Where the expectation comes from when Obsidian's help does not state it.
+   * Not a check: it tells a reader which rows to look at in the app first.
+   */
+  readonly restsOn?: readonly SyntaxGround[];
   /** Why the judge leaves the row out. Such a row has no note and no checks. */
   readonly unjudged?: string;
   readonly html?: readonly RegExp[];
@@ -37,6 +43,7 @@ export interface GeneratedNote {
 }
 
 export const KINDS: Readonly<Record<SyntaxKind, string>>;
+export const GROUNDS: Readonly<Record<SyntaxGround, string>>;
 export const SUPPORT_NOTES: readonly string[];
 export const GENERATED_NOTES: readonly GeneratedNote[];
 export const rows: readonly SyntaxRow[];

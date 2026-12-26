@@ -29,6 +29,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import {
   GENERATED_NOTES,
+  GROUNDS,
   KINDS,
   SUPPORT_NOTES,
   hiddenMarker,
@@ -189,6 +190,15 @@ describe('the table itself', () => {
       }
       if (row.status === 'gap' && !row.today) problems.push(`${row.id}: a gap needs "today"`);
       if (row.status === 'same' && row.today) problems.push(`${row.id}: "today" on a same row`);
+      if (row.restsOn) {
+        if (row.restsOn.length === 0) problems.push(`${row.id}: "restsOn" names nothing`);
+        if (new Set(row.restsOn).size !== row.restsOn.length) {
+          problems.push(`${row.id}: "restsOn" names something twice`);
+        }
+        for (const ground of row.restsOn) {
+          if (!(ground in GROUNDS)) problems.push(`${row.id}: unknown ground "${ground}"`);
+        }
+      }
 
       const checks = CHECK_KEYS.filter((key) => row[key] !== undefined);
       if (row.unjudged && checks.length > 0) {

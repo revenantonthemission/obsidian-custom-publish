@@ -13,7 +13,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-import { KINDS, rows } from './contract.mjs';
+import { GROUNDS, KINDS, rows } from './contract.mjs';
 
 export const DOCUMENT = resolve(
   import.meta.dirname,
@@ -45,6 +45,11 @@ function noteLink(row) {
   return row.unjudged ? row.id : `[${row.id}](${NOTES_FROM_DOCUMENT}/${row.id}.md)`;
 }
 
+/** What the tables put after a row's name. */
+function marksOf(row) {
+  return (row.restsOn ? ' (도움말 밖)' : '') + (row.unjudged ? ' (판정 밖)' : '');
+}
+
 function familiesOf(list) {
   const families = [];
   for (const row of list) if (!families.includes(row.family)) families.push(row.family);
@@ -68,9 +73,8 @@ function gapTable(list) {
   const lines = ['| 번호 | 갈래 | 문법 | 지금 사이트에서는 |', '| --- | --- | --- | --- |'];
   for (const family of familiesOf(list)) {
     for (const row of list.filter((candidate) => candidate.family === family)) {
-      const mark = row.unjudged ? ' (판정 밖)' : '';
       lines.push(
-        `| ${noteLink(row)} | ${cellText(row.family)} | ${cellText(row.name)} | ${cellMarkdown(row.today)}${mark} |`
+        `| ${noteLink(row)} | ${cellText(row.family)} | ${cellText(row.name)}${marksOf(row)} | ${cellMarkdown(row.today)} |`
       );
     }
   }
@@ -82,11 +86,19 @@ function sameTable(list) {
   for (const family of familiesOf(list)) {
     const cells = list
       .filter((row) => row.family === family)
-      .map((row) => {
-        const mark = row.unjudged ? ' (판정 밖)' : '';
-        return `${noteLink(row)} ${cellText(row.name)}${mark}`;
-      });
+      .map((row) => `${noteLink(row)} ${cellText(row.name)}${marksOf(row)}`);
     lines.push(`| ${cellText(family)} (${cells.length}) | ${cells.join('<br>')} |`);
+  }
+  return lines;
+}
+
+/** The rows whose expectation the help does not state, and what each rests on. */
+function groundsTable(list) {
+  const lines = ['| 번호 | 문법 | 지금 | 기대가 기대는 곳 |', '| --- | --- | --- | --- |'];
+  for (const row of list) {
+    const grounds = row.restsOn.map((ground) => GROUNDS[ground]).join(', ');
+    const now = row.status === 'same' ? '같음' : '아직 다름';
+    lines.push(`| ${noteLink(row)} | ${cellText(row.name)} | ${now} | ${grounds} |`);
   }
   return lines;
 }
@@ -96,6 +108,7 @@ export function renderTable(allRows = rows) {
   const gaps = allRows.filter((row) => row.status === 'gap');
   const same = allRows.filter((row) => row.status === 'same');
   const unjudged = allRows.filter((row) => row.unjudged);
+  const beyondHelp = allRows.filter((row) => row.restsOn);
 
   const out = [
     '<!-- 이 구간은 site/scripts/syntax/contract.mjs에서 만듭니다. 손으로 고치지 말고 `node site/scripts/syntax/table.mjs --write`를 돌립니다. -->',
@@ -113,6 +126,17 @@ export function renderTable(allRows = rows) {
   }
 
   out.push(`### 옵시디언과 같은 것 (${same.length})`, '', ...sameTable(same), '');
+
+  if (beyondHelp.length > 0) {
+    out.push(
+      `### 도움말에 없는 기대 (${beyondHelp.length})`,
+      '',
+      '위의 표에서 "(도움말 밖)"이 붙은 줄입니다. 기대 동작이 Obsidian 도움말에 적혀 있지 않아 다른 곳에 기댔고, 어느 것도 앱에서 확인하지 않았습니다. Obsidian에서 시험 글을 열어 볼 때 이 줄부터 봅니다.',
+      '',
+      ...groundsTable(beyondHelp),
+      ''
+    );
+  }
 
   if (unjudged.length > 0) {
     out.push(`### 판정 밖 (${unjudged.length})`, '');
