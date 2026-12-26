@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 export const DEFAULT_LOCAL_ORIGIN = 'http://127.0.0.1:8080';
 export const DEFAULT_PUBLIC_ORIGIN = 'https://rvnnt.dev';
@@ -11,6 +12,16 @@ export const REQUEST_TIMEOUT_MS = 5000;
 export const POST_INDEX_PATH = '/writing/all';
 // SLO S6 data source (slo-config.md §2). OBSIDIAN_BLOG_CHECKS_LOG overrides it.
 export const DEFAULT_CHECKS_LOG = join(homedir(), 'Library/Logs/obsidian-blog/checks.jsonl');
+// What the preprocessor says about its run: how many warnings of each kind it
+// gave (preprocessor/src/warnings.rs). It lies in the content folder of this
+// checkout, which both publish paths write (Jenkinsfile, Justfile).
+export const DEFAULT_RUN_REPORT = fileURLToPath(
+  new URL('../../content/run-report.json', import.meta.url)
+);
+// The report is a local file, but its words become label values in the log
+// store, so only what looks like a kind name and a count gets through.
+const WARNING_KIND = /^[a-z][a-z0-9-]{0,39}$/;
+const MAX_WARNING_KINDS = 32;
 
 export function parseArgs(argv = []) {
   const opts = {
@@ -20,6 +31,7 @@ export function parseArgs(argv = []) {
     retries: DEFAULT_RETRIES,
     retryDelayMs: DEFAULT_RETRY_DELAY_MS,
     checksLog: process.env.OBSIDIAN_BLOG_CHECKS_LOG || DEFAULT_CHECKS_LOG,
+    runReport: DEFAULT_RUN_REPORT,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -30,6 +42,8 @@ export function parseArgs(argv = []) {
     else if (arg === '--retry-delay-ms') opts.retryDelayMs = Number(argv[++i]);
     else if (arg === '--checks-log') opts.checksLog = argv[++i];
     else if (arg === '--no-checks-log') opts.checksLog = null;
+    else if (arg === '--run-report') opts.runReport = argv[++i];
+    else if (arg === '--no-run-report') opts.runReport = null;
     else throw new Error(`알 수 없는 인자: ${arg}`);
   }
   return opts;
@@ -205,6 +219,118 @@ export function toCheckRecords(results, timestamp = new Date().toISOString()) {
   }));
 }
 
+/**
+ * The run report as this script takes it: the count of each kind of warning,
+ * sorted by kind, or the one word that says why there is none.
+ *
+ * @typedef {{ ok: true, warnings: ReadonlyArray<readonly [string, number]> }
+ *   | { ok: false, reason: 'missing' | 'unreadable' | 'not-json' | 'shape' }} RunReport
+ */
+
+/**
+ * Read the preprocessor's run report. Never throws: a report that cannot be
+ * read is an answer too, and the deploy that just passed must not fail here.
+ * The reason is one fixed word, so no path of this machine reaches the log.
+ *
+ * @param {string} path
+ * @param {{ readImpl?: (path: string, encoding: 'utf8') => string }} [options]
+ * @returns {RunReport}
+ */
+export function readRunReport(path, { readImpl = readFileSync } = {}) {
+  let text;
+  try {
+    text = readImpl(path, 'utf8');
+  } catch (error) {
+    return { ok: false, reason: error?.code === 'ENOENT' ? 'missing' : 'unreadable' };
+  }
+  let report;
+  try {
+    report = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: 'not-json' };
+  }
+  const warnings = report?.warnings;
+  if (
+    report?.schema !== 1 ||
+    warnings === null ||
+    typeof warnings !== 'object' ||
+    Array.isArray(warnings)
+  ) {
+    return { ok: false, reason: 'shape' };
+  }
+  const entries = Object.entries(warnings);
+  const wellFormed =
+    entries.length > 0 &&
+    entries.length <= MAX_WARNING_KINDS &&
+    entries.every(
+      ([kind, count]) => WARNING_KIND.test(kind) && Number.isSafeInteger(count) && count >= 0
+    );
+  if (!wellFormed) return { ok: false, reason: 'shape' };
+  return { ok: true, warnings: entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)) };
+}
+
+/**
+ * One JSONL record per kind of build warning, in the shape of the check
+ * records: `check` is the kind, `origin` is `build`, `status` is `pass` for
+ * none and `warn` otherwise, `count` is the number of warning lines. A report
+ * that could not be read gives one `fail` record, so that silence about
+ * warnings is never taken for "no warnings". Records hold counts and fixed
+ * words only (docs/ops/monitoring.md).
+ *
+ * @param {RunReport} report
+ * @param {string} [timestamp]
+ */
+export function toBuildRecords(report, timestamp = new Date().toISOString()) {
+  if (!report.ok) {
+    return [
+      {
+        timestamp,
+        target: 'run-report:build',
+        check: 'run-report',
+        origin: 'build',
+        status: 'fail',
+        count: null,
+        note: `빌드 보고서를 읽지 못함 (${report.reason})`,
+      },
+    ];
+  }
+  return report.warnings.map(([kind, count]) => ({
+    timestamp,
+    target: `${kind}:build`,
+    check: kind,
+    origin: 'build',
+    status: count === 0 ? 'pass' : 'warn',
+    count,
+    note: count === 0 ? '' : `빌드 경고 ${count}건`,
+  }));
+}
+
+/**
+ * Every record of one run: the checks of the site, then the warnings of the
+ * build that was published, all under one timestamp, so one publish stays
+ * one run in the log (slo-report.mjs groups by it). `runReport` is the path
+ * of the run report, or null to leave the build out.
+ *
+ * @param {object[]} results
+ * @param {{ runReport?: string | null, timestamp?: string, readImpl?: (path: string, encoding: 'utf8') => string }} [options]
+ */
+export function runRecords(
+  results,
+  { runReport = null, timestamp = new Date().toISOString(), readImpl } = {}
+) {
+  const build = runReport ? toBuildRecords(readRunReport(runReport, { readImpl }), timestamp) : [];
+  return { checks: toCheckRecords(results, timestamp), build };
+}
+
+/** One line for the log of the run: the kinds that had warnings. */
+export function formatBuildRecords(records) {
+  const unread = records.find((r) => r.status === 'fail');
+  if (unread) return `빌드 경고: ${unread.note}`;
+  const warned = records.filter((r) => r.status === 'warn');
+  if (warned.length === 0) return '빌드 경고: 없음';
+  return `빌드 경고: ${warned.map((r) => `${r.check}=${r.count}`).join(' ')}`;
+}
+
 export function appendCheckRecords(
   path,
   records,
@@ -248,9 +374,13 @@ export async function main(argv = []) {
 
   const results = await runChecks(opts);
   console.log(formatResults(results));
-  // A log write failure must not turn a healthy deploy into a revert.
+  // A log write failure must not turn a healthy deploy into a revert. The
+  // warnings of the build ride along in the same record; they are written
+  // down and never decide the outcome below.
   try {
-    if (appendCheckRecords(opts.checksLog, toCheckRecords(results))) {
+    const { checks, build } = runRecords(results, { runReport: opts.runReport });
+    if (build.length > 0) console.log(formatBuildRecords(build));
+    if (appendCheckRecords(opts.checksLog, [...checks, ...build])) {
       console.log(`체크 기록: ${opts.checksLog}`);
     }
   } catch (error) {

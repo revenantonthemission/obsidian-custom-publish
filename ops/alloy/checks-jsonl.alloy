@@ -7,7 +7,9 @@
 //
 // 결과
 //   - Loki 스트림 {job="obsidian-blog-checks", check, origin, status}
-//   - Prometheus 게이지 post_deploy_check_result{check, origin} = 1(pass) / 0(fail)
+//   - Prometheus 게이지 post_deploy_check_result{check, origin} = 1(pass) / 0(그 밖)
+//     빌드 경고의 줄(origin="build", docs/ops/monitoring.md의 "발행의 경고")도 같은
+//     칸을 쓰므로 이 설정 그대로 실립니다. 그 줄의 status는 pass, warn, fail입니다.
 //     loki.process의 지표는 Alloy 자체 /metrics에 노출되므로, 이미 전송 중인
 //     자체 지표 스크레이프를 타고 함께 올라갑니다.
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { toBuildRecords } from '../../scripts/post-deploy-check.mjs';
 import {
   budgetState,
   formatReport,
@@ -79,6 +80,42 @@ describe('slo-report', () => {
     const summary = summarize(parseLog(log(records)).records, { now: NOW });
     expect(summary.s6.failedRuns).toBe(0);
     expect(summary.s4).toEqual({ runs: 3, passed: 2, met: false });
+  });
+
+  it('leaves the SLOs as they are when a run also carries build warnings', () => {
+    // post-deploy-check writes the warnings of the build under the timestamp
+    // of the checks. They are no check of the site: a warning, or a report
+    // that could not be read, fails no SLO and adds no run.
+    const withBuild = (daysAgo: number, overrides: Record<string, string> = {}) => {
+      const checks = run(daysAgo, overrides);
+      const report =
+        daysAgo === 3
+          ? ({ ok: false, reason: 'missing' } as const)
+          : ({
+              ok: true,
+              warnings: [
+                ['hidden-rest', 2],
+                ['source', 0],
+              ],
+            } as const);
+      return [...checks, ...toBuildRecords(report, checks[0].timestamp)];
+    };
+    const plain = Array.from({ length: 30 }, (_, i) =>
+      run(i, i === 5 ? { 'H1:public': 'fail' } : {})
+    ).flat();
+    const carried = Array.from({ length: 30 }, (_, i) =>
+      withBuild(i, i === 5 ? { 'H1:public': 'fail' } : {})
+    ).flat();
+
+    const before = summarize(parseLog(log(plain)).records, { now: NOW });
+    const after = summarize(parseLog(log(carried)).records, { now: NOW });
+
+    expect(parseLog(log(carried)).malformed).toBe(0);
+    expect(after.runs).toBe(before.runs);
+    expect(after.s6).toEqual(before.s6);
+    expect(after.s3).toEqual(before.s3);
+    expect(after.s4).toEqual(before.s4);
+    expect(after.records).toBeGreaterThan(before.records);
   });
 
   it('ignores records outside the window and flags a partial window', () => {

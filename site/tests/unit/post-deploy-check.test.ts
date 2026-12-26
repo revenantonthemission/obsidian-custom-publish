@@ -4,11 +4,15 @@ import {
   autoRecover,
   checkLegacyRedirect,
   checkStatus,
+  formatBuildRecords,
   formatResults,
   mapFailureToTrigger,
   parseArgs,
   parseFirstPostLink,
+  readRunReport,
   runChecks,
+  runRecords,
+  toBuildRecords,
   toCheckRecords,
 } from '../../scripts/post-deploy-check.mjs';
 
@@ -287,5 +291,233 @@ describe('post-deploy-check', () => {
     expect(appendCheckRecords(null, [{ target: 'H1:local' }], { appendImpl })).toBe(false);
     expect(appendCheckRecords('/x.jsonl', [], { appendImpl })).toBe(false);
     expect(appendImpl).not.toHaveBeenCalled();
+  });
+});
+
+// The warnings of the build, carried into the publish record
+// (docs/ops/monitoring.md, "발행의 경고").
+describe('post-deploy-check: build warnings', () => {
+  const reportText = (warnings: unknown, schema: unknown = 1) =>
+    JSON.stringify({ schema, warnings });
+  const reading = (text: string) => ({ readImpl: () => text });
+  const TIME = '2026-12-27T15:31:40.000Z';
+
+  it('reads the run report of this checkout unless told otherwise', () => {
+    expect(parseArgs([]).runReport).toMatch(/[/\\]content[/\\]run-report\.json$/);
+    expect(parseArgs([]).runReport).not.toMatch(/[/\\]site[/\\]/);
+    expect(parseArgs(['--run-report', '/tmp/r.json']).runReport).toBe('/tmp/r.json');
+    expect(parseArgs(['--no-run-report']).runReport).toBeNull();
+  });
+
+  it('reads the count of every kind, sorted by kind', () => {
+    const report = readRunReport(
+      '/any',
+      reading(reportText({ 'plugin-syntax': 1, attachment: 0, 'hidden-rest': 2 }))
+    );
+    expect(report).toEqual({
+      ok: true,
+      warnings: [
+        ['attachment', 0],
+        ['hidden-rest', 2],
+        ['plugin-syntax', 1],
+      ],
+    });
+  });
+
+  it('reads what the preprocessor writes', () => {
+    // The exact text `run_report_json` gives for a run without warnings
+    // (preprocessor/tests/run_report_test.rs holds the same text).
+    const written = `{
+  "schema": 1,
+  "warnings": {
+    "attachment": 0,
+    "diagram": 0,
+    "embed": 0,
+    "heading": 0,
+    "hidden-rest": 0,
+    "plugin-syntax": 0,
+    "source": 0
+  }
+}`;
+    const report = readRunReport('/any', reading(written));
+    expect(report.ok).toBe(true);
+    expect(report.ok && report.warnings.map(([kind]) => kind)).toEqual([
+      'attachment',
+      'diagram',
+      'embed',
+      'heading',
+      'hidden-rest',
+      'plugin-syntax',
+      'source',
+    ]);
+  });
+
+  it('says in one fixed word why a report could not be read', () => {
+    const missing = () => {
+      throw Object.assign(new Error('ENOENT: no such file, open /Users/someone/content'), {
+        code: 'ENOENT',
+      });
+    };
+    const denied = () => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    };
+    expect(readRunReport('/any', { readImpl: missing })).toEqual({ ok: false, reason: 'missing' });
+    expect(readRunReport('/any', { readImpl: denied })).toEqual({
+      ok: false,
+      reason: 'unreadable',
+    });
+    expect(readRunReport('/any', reading('{ not json'))).toEqual({ ok: false, reason: 'not-json' });
+  });
+
+  it.each([
+    ['another schema', reportText({ attachment: 0 }, 2)],
+    ['no schema', JSON.stringify({ warnings: { attachment: 0 } })],
+    ['no warnings', JSON.stringify({ schema: 1 })],
+    ['warnings that are a list', reportText(['attachment'])],
+    ['warnings that are null', reportText(null)],
+    ['no kind at all', reportText({})],
+    ['a count that is text', reportText({ attachment: '3' })],
+    ['a count below zero', reportText({ attachment: -1 })],
+    ['a count that is a fraction', reportText({ attachment: 1.5 })],
+    ['a kind with a path in it', reportText({ '/Users/someone/Notes/Diary.md': 1 })],
+    ['a kind with spaces', reportText({ 'hidden rest': 1 })],
+    ['a kind in capitals', reportText({ HiddenRest: 1 })],
+    ['a kind that is too long', reportText({ ['a'.repeat(41)]: 1 })],
+    [
+      'more kinds than a report can have',
+      reportText(Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`kind-${i}`, 0]))),
+    ],
+    ['a report that is a list', '[]'],
+    ['a report that is null', 'null'],
+  ])('does not take %s for a report', (_name, text) => {
+    expect(readRunReport('/any', reading(text))).toEqual({ ok: false, reason: 'shape' });
+  });
+
+  it('writes one record per kind: pass for none, warn with the count otherwise', () => {
+    const records = toBuildRecords(
+      {
+        ok: true,
+        warnings: [
+          ['attachment', 0],
+          ['hidden-rest', 2],
+        ],
+      },
+      TIME
+    );
+    expect(records).toEqual([
+      {
+        timestamp: TIME,
+        target: 'attachment:build',
+        check: 'attachment',
+        origin: 'build',
+        status: 'pass',
+        count: 0,
+        note: '',
+      },
+      {
+        timestamp: TIME,
+        target: 'hidden-rest:build',
+        check: 'hidden-rest',
+        origin: 'build',
+        status: 'warn',
+        count: 2,
+        note: '빌드 경고 2건',
+      },
+    ]);
+  });
+
+  it('writes one fail record when the report could not be read', () => {
+    expect(toBuildRecords({ ok: false, reason: 'missing' }, TIME)).toEqual([
+      {
+        timestamp: TIME,
+        target: 'run-report:build',
+        check: 'run-report',
+        origin: 'build',
+        status: 'fail',
+        count: null,
+        note: '빌드 보고서를 읽지 못함 (missing)',
+      },
+    ]);
+  });
+
+  it('keeps a build record apart from the checks of the site', () => {
+    // The alert rules and the SLO report select by check (H1–H3) or by
+    // origin (local, public). A build record must match none of them.
+    const records = [
+      ...toBuildRecords({ ok: true, warnings: [['hidden-rest', 2]] }, TIME),
+      ...toBuildRecords({ ok: false, reason: 'shape' }, TIME),
+    ];
+    for (const record of records) {
+      expect(record.origin).toBe('build');
+      expect(['local', 'public']).not.toContain(record.origin);
+      expect(record.check).not.toMatch(/^H\d$/);
+      expect(typeof record.target).toBe('string');
+    }
+  });
+
+  it('puts the checks and the build warnings of one run under one timestamp', () => {
+    const results = [{ check: 'H1', origin: 'public', ok: true, status: 200, attempts: 1 }];
+    const { checks, build } = runRecords(results, {
+      runReport: '/any',
+      ...reading(reportText({ 'hidden-rest': 1, source: 0 })),
+    });
+    expect(checks.map((r: { target: string }) => r.target)).toEqual(['H1:public']);
+    expect(build.map((r) => [r.target, r.status])).toEqual([
+      ['hidden-rest:build', 'warn'],
+      ['source:build', 'pass'],
+    ]);
+    const stamps = new Set([...checks, ...build].map((r) => r.timestamp));
+    expect(stamps.size).toBe(1);
+    expect(Number.isNaN(Date.parse([...stamps][0]))).toBe(false);
+  });
+
+  it('leaves the build out when it is given no report to read', () => {
+    const results = [{ check: 'H1', origin: 'public', ok: true, status: 200, attempts: 1 }];
+    const readImpl = vi.fn();
+    expect(runRecords(results, { runReport: null, readImpl }).build).toEqual([]);
+    expect(runRecords(results).build).toEqual([]);
+    expect(readImpl).not.toHaveBeenCalled();
+  });
+
+  it('still records the checks when the report cannot be read', () => {
+    const results = [{ check: 'H1', origin: 'public', ok: false, status: 503, attempts: 6 }];
+    const { checks, build } = runRecords(results, {
+      runReport: '/any',
+      readImpl: () => {
+        throw new Error('disk on fire');
+      },
+    });
+    expect(checks).toHaveLength(1);
+    expect(checks[0]).toMatchObject({ target: 'H1:public', status: 'fail' });
+    expect(build.map((r) => [r.target, r.status])).toEqual([['run-report:build', 'fail']]);
+  });
+
+  it('sums the build warnings up in one line for the log of the run', () => {
+    const none = toBuildRecords(
+      {
+        ok: true,
+        warnings: [
+          ['attachment', 0],
+          ['hidden-rest', 0],
+        ],
+      },
+      TIME
+    );
+    const some = toBuildRecords(
+      {
+        ok: true,
+        warnings: [
+          ['attachment', 0],
+          ['hidden-rest', 2],
+          ['plugin-syntax', 1],
+        ],
+      },
+      TIME
+    );
+    expect(formatBuildRecords(none)).toBe('빌드 경고: 없음');
+    expect(formatBuildRecords(some)).toBe('빌드 경고: hidden-rest=2 plugin-syntax=1');
+    expect(formatBuildRecords(toBuildRecords({ ok: false, reason: 'not-json' }, TIME))).toBe(
+      '빌드 경고: 빌드 보고서를 읽지 못함 (not-json)'
+    );
   });
 });

@@ -289,4 +289,21 @@ describe('Obsidian syntax on the published site', () => {
       }
     }
   );
+
+  // The publish record carries the counts of the run report, so a warning that
+  // is printed without being counted never reaches an alert. This vault makes
+  // the build warn in most of the ways it can.
+  test('the run report counts every warning the build printed', () => {
+    const report: unknown = JSON.parse(
+      readFileSync(join(published.content, 'run-report.json'), 'utf8')
+    );
+    const warnings = (report as { warnings: Record<string, number> }).warnings;
+    const counted = Object.values(warnings).reduce((sum, count) => sum + count, 0);
+    const printed = published.stderr.split('\n').filter((line) => line.startsWith('warning:'));
+
+    expect(printed.length, 'this vault no longer makes the build warn').toBeGreaterThan(0);
+    expect(counted, `counted ${JSON.stringify(warnings)}, printed:\n${printed.join('\n')}`).toBe(
+      printed.length
+    );
+  });
 });
