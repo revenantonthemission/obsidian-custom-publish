@@ -192,13 +192,15 @@ fn an_embed_of_such_a_block_brings_the_whole_block() {
     let out = body(&index, "embedder");
 
     assert!(!out.contains("Named#^"), "{out}");
-    // On lines of its own, though the embed shares its line with words. The
-    // link to a heading "of this note" names the note the table came from.
+    // On lines of its own, though the embed shares its line with words: the
+    // words before it and after it are paragraphs of their own, without the
+    // spaces that stood between them and the embed. The link to a heading
+    // "of this note" names the note the table came from.
     assert!(
-        out.contains("앞 \n\n| 열 |\n| --- |\n| <a href=\"/posts/named#제목\">"),
+        out.contains("앞\n\n| 열 |\n| --- |\n| <a href=\"/posts/named#제목\">"),
         "{out}"
     );
-    assert!(out.contains(" 값 |\n\n 뒤\n"), "{out}");
+    assert!(out.contains(" 값 |\n\n뒤\n"), "{out}");
     assert!(out.contains("\n\n> 인용\n> 둘째 줄\n\n"), "{out}");
     assert!(
         out.contains("```js\nconst a = '[[Target]]';\n\nconst b = 2;\n```"),

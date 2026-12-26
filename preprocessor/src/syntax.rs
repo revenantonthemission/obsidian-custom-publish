@@ -64,6 +64,12 @@ pub static TRANSCLUSION_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"!\[\[([^\]#]+?)(?:#(?:\^([a-zA-Z0-9-]+)|([^\]]+?)))?\]\]").unwrap()
 });
 
+/// Matches an embed of a part of the note it is written in: `![[#Heading]]`
+/// or `![[#^block-id]]`. `TRANSCLUSION_RE` takes a name before the `#`.
+/// Groups: 1=block ID (optional, with `^` prefix stripped), 2=heading (optional).
+pub static OWN_EMBED_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"!\[\[#(?:\^([a-zA-Z0-9-]+)|([^\]]+?))\]\]").unwrap());
+
 /// Matches markdown headings with level and text capture.
 /// Groups: 1=hash marks (level), 2=heading text.
 pub static HEADING_RE: LazyLock<Regex> =

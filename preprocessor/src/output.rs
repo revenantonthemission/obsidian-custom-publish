@@ -189,7 +189,13 @@ fn write_posts(
         fs::write(&md_path, &content).map_err(|e| pub007(&md_path, e))?;
         manifest.push(format!("posts/{}.md", post.slug));
 
-        copy_referenced_images(post, &images, dirs.assets, "assets", "", manifest);
+        // The file of an image lies beside the note that the image is
+        // written in: this post, or a post that it embeds. A file of the
+        // same name beside this post is not the image of an embedded post.
+        let beside = images
+            .iter()
+            .map(|image| (&targets.posts[image.written_in], image.name.as_str()));
+        copy_referenced_images(beside, dirs.assets, "assets", "", manifest);
 
         const WORDS_PER_MINUTE: usize = 200;
         let word_count = count_words(&content);
@@ -263,15 +269,11 @@ fn write_site_pages(
         // BR5.2 (review R-02): a post embedded in a page keeps its images
         // under NOTES, which this lookup never reads, so they are unsupported
         // on pages; the warning names the page so the broken image is found.
+        // Every image of the page is looked up beside the page, whichever
+        // note it is written in.
         let origin = format!(" (site page {})", page.file_path.display());
-        copy_referenced_images(
-            page,
-            &images,
-            &page_assets_dir,
-            "assets/pages",
-            &origin,
-            manifest,
-        );
+        let beside = images.iter().map(|image| (page, image.name.as_str()));
+        copy_referenced_images(beside, &page_assets_dir, "assets/pages", &origin, manifest);
 
         let meta = SitePageMeta {
             slug: page.slug.clone(),
@@ -286,25 +288,30 @@ fn write_site_pages(
 }
 
 /// Copy referenced images found by the bounded lookup into `dest_dir`,
-/// listing each as `<manifest_prefix>/<name>`. `images` already holds final
-/// file-name components only, so the destination never leaves `dest_dir`.
-/// `origin` is appended to the not-found warning (empty for posts, the page
-/// path for site pages).
-fn copy_referenced_images(
-    note: &PostMeta,
-    images: &[String],
+/// listing each as `<manifest_prefix>/<name>`. Each of `images` is the note
+/// that the file is looked up beside and the name of the file. The names
+/// are final file-name components only, so the destination never leaves
+/// `dest_dir`. `origin` is appended to the not-found warning (empty for
+/// posts, the page path for site pages).
+fn copy_referenced_images<'a>(
+    images: impl IntoIterator<Item = (&'a PostMeta, &'a str)>,
     dest_dir: &Path,
     manifest_prefix: &str,
     origin: &str,
     manifest: &mut Vec<String>,
 ) {
-    for image_filename in images {
+    // One name can be written in two notes. The file is missing when it lies
+    // beside neither.
+    let mut missing: Vec<&str> = Vec::new();
+    for (note, image_filename) in images {
         let dest = dest_dir.join(image_filename);
         if dest.exists() {
             continue;
         }
         let Some(src) = find_attachment(note, image_filename) else {
-            eprintln!("warning: attachment not found: {image_filename}{origin}");
+            if !missing.contains(&image_filename) {
+                missing.push(image_filename);
+            }
             continue;
         };
         match fs::copy(&src, &dest) {
@@ -314,6 +321,11 @@ fn copy_referenced_images(
                 src.display(),
                 dest.display()
             ),
+        }
+    }
+    for image_filename in missing {
+        if !dest_dir.join(image_filename).exists() {
+            eprintln!("warning: attachment not found: {image_filename}{origin}");
         }
     }
 }

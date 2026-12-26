@@ -72,6 +72,16 @@ export const SUPPORT_NOTES = Object.freeze([
   'Code Section Note.md',
   'Comment Link Target.md',
   'Commented Note.md',
+  'Embed Depth 1.md',
+  'Embed Depth 2.md',
+  'Embed Depth 3.md',
+  'Embed Depth 4.md',
+  'Embed Depth 5.md',
+  'Embed Depth 6.md',
+  'Embed Lines.md',
+  'Embed Loop A.md',
+  'Embed Loop B.md',
+  'Embed Picture.md',
   'Embedder.md',
   'Own Links Note.md',
   'Sub/Nested Target.md',
@@ -826,8 +836,8 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '임베드 안의 임베드',
     kind: 'core',
-    status: 'gap',
-    today: '안쪽 임베드가 풀리지 않고 `!` 뒤에 링크로 나옵니다.',
+    status: 'same',
+    restsOn: ['report'],
     html: [/임베더 앞 문장/, /섹션 둘의 내용/],
     noHtml: [/!\s*<a /, /!\[\[/, /^!|>!</],
   },
@@ -1004,6 +1014,150 @@ export const rows = Object.freeze([
     kind: 'core',
     status: 'same',
     html: [/<img[^>]*src="\/assets\/Pasted%20image%20%281%29\.png"[^>]*width="1"/],
+  },
+
+  // What an embedded note brings with it, and where its lines stand. The
+  // help page "Embed files" says nothing about an embed inside an embedded
+  // note or about an embed inside another block; "Callouts" says that a
+  // callout supports embeds. Where the lines stand is decided with a parser
+  // (preprocessor/src/layout.rs), and each row holds the whole page to its
+  // structure: a line that leaves its block fails the row.
+  {
+    id: 'e38',
+    family: '임베드',
+    name: '임베드한 노트 안의 그림',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/그림을 가진 노트의 글/, /<img[^>]*src="\/assets\/test-image\.png"[^>]*width="40"/],
+    noText: [/!|40/],
+  },
+  {
+    id: 'e39',
+    family: '임베드',
+    name: '콜아웃 안에 임베드한 여러 줄짜리 노트는 콜아웃 안에',
+    kind: 'core',
+    status: 'same',
+    html: [
+      /^<div class="callout callout-note">[\s\S]*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/div>\s*<p>콜아웃 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e40',
+    family: '임베드',
+    name: '인용문 안에 임베드한 여러 줄짜리 노트는 인용문 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<blockquote>\s*<p>인용 앞 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/blockquote>\s*<p>인용 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e41',
+    family: '임베드',
+    name: '목록 항목 안에 임베드한 여러 줄짜리 노트는 그 항목 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<ul>\s*<li>\s*<p>항목 하나<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?항목 둘(<\/p>)?\s*<\/li>\s*<\/ul>\s*<p>목록 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e42',
+    family: '임베드',
+    name: '탭으로 들여쓴 안쪽 항목에 임베드한 노트는 그 항목 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<ul>\s*<li>\s*(<p>)?바깥(<\/p>)?\s*<ul>\s*<li>\s*<p>안<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?안의 다음(<\/p>)?\s*<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?바깥의 다음(<\/p>)?\s*<\/li>\s*<\/ul>\s*$/,
+    ],
+  },
+  {
+    id: 'e43',
+    family: '임베드',
+    name: '각주 안에 임베드한 여러 줄짜리 노트는 각주 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<p>본문<sup>[\s\S]*?<\/sup><\/p>\s*<p>각주 밖의 글<\/p>\s*<section[^>]*class="footnotes"[^>]*>[\s\S]*<li id="user-content-fn-1">\s*<p>각주 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>/,
+    ],
+  },
+  {
+    id: 'e44',
+    family: '임베드',
+    name: '표의 칸 안에 임베드한 한 줄짜리 노트',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/<td>한글 이름 노트의 내용이에요\.<\/td>/],
+  },
+  {
+    id: 'e45',
+    family: '임베드',
+    name: '표의 칸 안에 임베드한 여러 줄짜리 노트',
+    kind: 'core',
+    status: 'gap',
+    restsOn: ['known'],
+    today:
+      '글이 실리지 않고 그 노트로 가는 링크가 칸에 남습니다. 빌드가 경고합니다. 마크다운 표의 칸은 한 줄만 담습니다.',
+    html: [/<td>[\s\S]*가져온 첫 문단[\s\S]*가져온 둘째 문단[\s\S]*가져온 항목[\s\S]*<\/td>/],
+  },
+  {
+    id: 'e46',
+    family: '임베드',
+    name: '같은 노트의 한 부분 ![[#제목]], ![[#^id]]',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /원래 자리의 글이에요\.[\s\S]*원래 자리의 글이에요\./,
+      /블록 하나의 글이에요\.[\s\S]*블록 하나의 글이에요\./,
+    ],
+    noText: [/!/, /\^own-block/],
+  },
+  // Obsidian's help says nothing about notes that embed each other or about
+  // how deep embeds go. A forum report puts a limit at five (the address is
+  // in the document); what the site does at the limit and in a loop is this
+  // repository's rule (preprocessor/src/transform.rs, `Embeds`).
+  {
+    id: 'e47',
+    family: '임베드',
+    name: '서로 임베드하는 두 노트 (다시 만난 노트는 링크로 남기고 경고)',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['own'],
+    html: [
+      /^<p>고리 하나의 글이에요\.<\/p>\s*<p>고리 둘의 글이에요\.<\/p>\s*<p><a href="\/posts\/embed-loop-a\/?">Embed Loop A<\/a><\/p>\s*$/,
+    ],
+    warns: [/!\[\[Embed Loop A\]\] in 'e47' embeds text that it stands in; left as a link/],
+  },
+  {
+    id: 'e48',
+    family: '임베드',
+    name: '임베드 안의 임베드는 다섯 겹까지 (그 뒤는 링크로 남기고 경고)',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['report', 'own'],
+    html: [
+      /^<p>겹 하나의 글이에요\.<\/p>\s*<p>겹 둘의 글이에요\.<\/p>\s*<p>겹 셋의 글이에요\.<\/p>\s*<p>겹 넷의 글이에요\.<\/p>\s*<p>겹 다섯의 글이에요\.<\/p>\s*<p><a href="\/posts\/embed-depth-6\/?">Embed Depth 6<\/a><\/p>\s*$/,
+    ],
+    noHtml: [/겹 여섯의 글/],
+    warns: [/!\[\[Embed Depth 6\]\] in 'e48' is more than 5 embeds deep; left as a link/],
+  },
+  {
+    id: 'e49',
+    family: '임베드',
+    name: '문장 가운데에 임베드한 노트는 앞뒤 글과 떨어져 따로 놓임',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<p>앞 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<p>뒤 글<\/p>\s*$/,
+    ],
   },
 
   // ── 블록 ID
