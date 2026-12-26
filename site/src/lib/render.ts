@@ -18,6 +18,7 @@ import { EXIT, visit } from 'unist-util-visit';
 import type { Root, Element, ElementContent, Text } from 'hast';
 import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
+import { rehypeCallouts } from './callouts';
 import { rehypeHomeSections } from './home-sections';
 import { assetImageSize } from './image-size';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
@@ -317,7 +318,9 @@ function createProcessor(homeSections: boolean) {
           abbrDefinition: () => undefined,
         },
       })
-      .use(rehypeRaw) // Pass through raw HTML from preprocessor (callout divs, wikilink anchors)
+      .use(rehypeRaw) // Pass through raw HTML from preprocessor (wikilink anchors, image tags)
+      // A quote that starts with `[!type]` becomes a callout (callouts.ts).
+      .use(rehypeCallouts)
       .use(rehypeShiki, {
         themes: {
           light: xcodeLight,

@@ -21,11 +21,12 @@ fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-static CALLOUT_START_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^>\s*\[!(\w+)\]([+-])?\s*(.*)$").unwrap());
-
-static FENCE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?ms)^```(d2|typst|mermaid)([^\n]*)\n(.*?)^```").unwrap());
+/// A line that opens a diagram fence: what stands in front of the fence, the
+/// language, and the rest of the line (the info string). In front of a fence
+/// stand the quote markers and the indentation of the block it sits in: a
+/// quote, a callout, a list item.
+static DIAGRAM_FENCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([ \t>]*)```(d2|typst|mermaid)(.*)$").unwrap());
 
 /// Matches the `caption="…"` parameter of a diagram fence's info string.
 /// The caption may be single-quoted, so a caption that carries double quotes
@@ -174,8 +175,8 @@ struct MarkerRecognition {
 /// Transform a post's raw content into clean markdown ready for Astro.
 ///
 /// Handles: frontmatter stripping, image embed conversion, transclusion inlining,
-/// wikilink conversion, callout conversion, and diagram rendering (D2/Typst).
-/// Leaves LaTeX, footnotes, and Mermaid untouched.
+/// wikilink conversion, and diagram rendering (D2, Typst, Mermaid).
+/// Leaves footnotes and callouts as written: the site's renderer reads them.
 pub fn transform_content(index: &VaultIndex, post_idx: usize) -> String {
     transform_content_with_assets(index, post_idx, None).0
 }
@@ -254,7 +255,14 @@ pub fn transform_note(
     };
     let content = inject_block_anchors(&content);
     let content = convert_highlights(&content);
-    let content = convert_callouts(&content, &mask);
+    // A callout stays the quote it is (`> [!note] …`): the site's renderer
+    // makes the callout out of the quote its Markdown parser reads.
+    //
+    // A published body ends with its last line, without a line ending.
+    let content = match content.strip_suffix('\n') {
+        Some(body) => body.to_string(),
+        None => content,
+    };
     let content = render_diagram_blocks(&content, slug, assets, &mask);
     let content = mask.restore(&content);
     // Last, over the text as the site will get it: every formula is written
@@ -1000,116 +1008,6 @@ fn convert_markdown_links(
     result
 }
 
-/// Convert Obsidian callout syntax to HTML divs.
-///
-/// Input:
-/// ```text
-/// > [!note] Optional Title
-/// > Content line
-/// ```
-///
-/// Output:
-/// ```html
-/// <div class="callout callout-note">
-/// <div class="callout-title">Optional Title</div>
-/// <p>Content line</p>
-/// </div>
-/// ```
-///
-/// The title is written into an HTML block, where Markdown is not read, so
-/// code in a title shows as the text it is, backticks included.
-fn convert_callouts(content: &str, mask: &CodeMask) -> String {
-    let callout_start = &*CALLOUT_START_RE;
-    let mut result = Vec::new();
-    let mut lines = content.lines().peekable();
-
-    while let Some(line) = lines.next() {
-        if let Some(caps) = callout_start.captures(line) {
-            let callout_type = caps[1].to_lowercase();
-            let collapse_marker = caps.get(2).map(|m| m.as_str());
-            let title = mask.restore(caps[3].trim());
-            let body = collect_callout_body(&mut lines);
-
-            match collapse_marker {
-                Some("-") | Some("+") => {
-                    render_collapsible_callout(
-                        &mut result,
-                        &callout_type,
-                        &title,
-                        &body,
-                        collapse_marker.unwrap(),
-                    );
-                }
-                _ => {
-                    render_static_callout(&mut result, &callout_type, &title, &body);
-                }
-            }
-        } else {
-            result.push(line.to_string());
-        }
-    }
-
-    result.join("\n")
-}
-
-/// Collect callout body lines (lines starting with `> `) from the iterator.
-fn collect_callout_body(lines: &mut std::iter::Peekable<std::str::Lines<'_>>) -> String {
-    let mut body_lines = Vec::new();
-    while let Some(next) = lines.peek() {
-        if let Some(stripped) = next.strip_prefix("> ") {
-            body_lines.push(stripped.to_string());
-            lines.next();
-        } else if next.starts_with('>') {
-            body_lines.push(String::new());
-            lines.next();
-        } else {
-            break;
-        }
-    }
-    body_lines.join("\n")
-}
-
-/// Render a collapsible callout as `<details>/<summary>`.
-fn render_collapsible_callout(
-    result: &mut Vec<String>,
-    callout_type: &str,
-    title: &str,
-    body: &str,
-    marker: &str,
-) {
-    let open_attr = if marker == "+" { " open" } else { "" };
-    result.push(format!(
-        r#"<details class="callout callout-{callout_type}"{open_attr}>"#
-    ));
-    let summary = if !title.is_empty() {
-        html_escape(title)
-    } else {
-        callout_type.to_string()
-    };
-    result.push(format!(
-        r#"<summary class="callout-title">{summary}</summary>"#
-    ));
-    result.push(String::new());
-    result.push(body.to_string());
-    result.push(String::new());
-    result.push("</details>".to_string());
-}
-
-/// Render a static (non-collapsible) callout as `<div>`.
-fn render_static_callout(result: &mut Vec<String>, callout_type: &str, title: &str, body: &str) {
-    result.push(format!(r#"<div class="callout callout-{callout_type}">"#));
-    if !title.is_empty() {
-        result.push(format!(
-            r#"<div class="callout-title">{}</div>"#,
-            html_escape(title)
-        ));
-    }
-    result.push(String::new());
-    result.push(body.to_string());
-    result.push(String::new());
-    result.push("</div>".to_string());
-}
-
 /// Theme pair for dual-rendering diagrams (light + dark variants).
 struct ThemePair {
     light: &'static str,
@@ -1153,6 +1051,15 @@ fn render_diagram_blocks(
 
 /// Render diagram fences, with the renderer of one fence injected so the
 /// fence handling can be tested without the D2, Mermaid, and Typst binaries.
+///
+/// A fence may sit in a quote, a callout or a list item. The quote markers
+/// and the indentation in front of it are kept in front of every line of
+/// what the diagram becomes, so the diagram stays in that block.
+///
+/// What a diagram becomes is HTML, and a Markdown reader takes the lines
+/// that follow HTML, up to the next blank line, as more of that HTML. A line
+/// of text that follows a fence directly is therefore set apart by a blank
+/// line, the paragraph of its own that it was below the fence.
 fn render_diagram_blocks_with<F>(
     content: &str,
     slug: &str,
@@ -1163,31 +1070,151 @@ fn render_diagram_blocks_with<F>(
 where
     F: FnMut(&str, &str, Option<&str>, usize, &str, &AssetTarget<'_>) -> String,
 {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut result: Vec<String> = Vec::with_capacity(lines.len());
     let mut counter = 0;
+    let mut at = 0;
 
-    FENCE_RE
-        .replace_all(content, |caps: &regex::Captures| {
-            let lang = &caps[1];
-            // caps[2] = the info string; caps[3] = diagram source. The
-            // caption goes into HTML and the source to the renderer, so both
-            // are read as written.
-            let Some(info) = parse_fence_info(&mask.restore(&caps[2])) else {
-                // An info string the preprocessor does not own: the fence stays
-                // the code block it was.
-                return caps[0].to_string();
-            };
-            let source = &mask.restore(&caps[3]);
-            counter += 1;
+    while at < lines.len() {
+        let Some(fence) = diagram_fence(&lines, at, mask) else {
+            result.push(lines[at].to_string());
+            at += 1;
+            continue;
+        };
+        counter += 1;
 
-            let rendered = render(lang, source, info.format.as_deref(), counter, slug, assets);
-            match info.caption {
-                Some(caption) if !is_render_fallback(&rendered) => {
-                    figure_with_caption(&rendered, &caption)
-                }
-                _ => rendered,
+        let rendered = render(
+            fence.lang,
+            &fence.source,
+            fence.info.format.as_deref(),
+            counter,
+            slug,
+            assets,
+        );
+        let rendered = match fence.info.caption {
+            Some(caption) if !is_render_fallback(&rendered) => {
+                figure_with_caption(&rendered, &caption)
             }
-        })
-        .to_string()
+            _ => rendered,
+        };
+        for line in rendered.split('\n') {
+            result.push(format!("{}{line}", fence.prefix).trim_end().to_string());
+        }
+        at = fence.last + 1;
+        if lines
+            .get(at)
+            .is_some_and(|next| goes_on_in_the_same_block(next, fence.prefix))
+        {
+            result.push(fence.prefix.trim_end().to_string());
+        }
+    }
+
+    result.join("\n")
+}
+
+/// One diagram fence found in the lines of a note.
+struct DiagramFence<'a> {
+    /// The quote markers and the indentation in front of the opening fence.
+    prefix: &'a str,
+    lang: &'a str,
+    info: FenceInfo,
+    /// The diagram's source as written, one `\n` after every line.
+    source: String,
+    /// The line that holds the closing fence.
+    last: usize,
+}
+
+/// The diagram fence that opens on line `at`, if one does and it is closed.
+///
+/// `lines` are the lines of a note whose code `mask` has taken out. The
+/// lines of a code block stand there as marks, each behind the quote markers
+/// and the indentation of its block, and only the fence lines are left to
+/// read. So the lines of this fence are the marks that follow it, and a line
+/// of plain text ends the search: the fence was not closed in its block. At
+/// the top of a note any line counts, as it did when this pass looked for
+/// the next line of backticks: a fence between the lines of an HTML block is
+/// no code block to the parser, and its lines carry no marks.
+fn diagram_fence<'a>(lines: &[&'a str], at: usize, mask: &CodeMask) -> Option<DiagramFence<'a>> {
+    let caps = DIAGRAM_FENCE_RE.captures(lines[at])?;
+    let prefix = caps.get(1)?.as_str();
+    let lang = caps.get(2)?.as_str();
+    // The caption goes into HTML and the source to the renderer, so both are
+    // read as written. An info string the preprocessor does not own leaves
+    // the fence the code block it was.
+    let info = parse_fence_info(&mask.restore(caps.get(3)?.as_str()))?;
+
+    let depth = quote_depth(prefix);
+    let mut source = String::new();
+    for (offset, line) in lines[at + 1..].iter().enumerate() {
+        if closes_a_fence(line, depth) {
+            return Some(DiagramFence {
+                prefix,
+                lang,
+                info,
+                source,
+                last: at + 1 + offset,
+            });
+        }
+        let code = match line.find(crate::code::MASK_OPEN) {
+            _ if prefix.is_empty() => line,
+            Some(mark) if is_a_line_of_code(line, mark, depth) => line[mark..].trim_end(),
+            None if is_blank_in_a_quote(line, depth) => "",
+            _ => return None,
+        };
+        source.push_str(&mask.restore(code));
+        source.push('\n');
+    }
+    None
+}
+
+/// How many quote markers stand at the start of `line`.
+fn quote_depth(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| matches!(c, ' ' | '\t' | '>'))
+        .filter(|c| *c == '>')
+        .count()
+}
+
+/// A closing fence of a block opened `depth` quotes deep: backticks and
+/// nothing else, as deep in quotes as the opening fence.
+fn closes_a_fence(line: &str, depth: usize) -> bool {
+    let fence = line.trim_start_matches([' ', '\t', '>']).trim_end();
+    fence.len() >= 3 && fence.bytes().all(|b| b == b'`') && quote_depth(line) == depth
+}
+
+/// A line of a code block `depth` quotes deep, in a text whose code has been
+/// taken out: one mark, behind nothing but the quote markers and the
+/// indentation of the block. A line of a paragraph may hold a mark too, for
+/// a code span, but there the mark stands among words.
+fn is_a_line_of_code(line: &str, mark: usize, depth: usize) -> bool {
+    let (front, code) = line.split_at(mark);
+    let code = code.trim_end();
+    front.chars().all(|c| matches!(c, ' ' | '\t' | '>'))
+        && quote_depth(front) == depth
+        && code.ends_with(crate::code::MASK_CLOSE)
+        && code.matches(crate::code::MASK_OPEN).count() == 1
+}
+
+/// An empty line of code in a block `depth` quotes deep: nothing but the
+/// quote markers. A line without them ends a quote, and its code with it.
+fn is_blank_in_a_quote(line: &str, depth: usize) -> bool {
+    line.trim_start_matches([' ', '\t', '>'])
+        .trim_end()
+        .is_empty()
+        && quote_depth(line) == depth
+}
+
+/// Whether `next`, the line below a closing fence, is text of the block the
+/// fence sits in: as deep in quotes, and behind the same indentation when
+/// the block is a list item. A line that leaves the block, the next list
+/// item for one, needs no blank line and gets none, which would loosen the
+/// list.
+fn goes_on_in_the_same_block(next: &str, prefix: &str) -> bool {
+    let text = next.trim_start_matches([' ', '\t', '>']);
+    if text.trim_end().is_empty() || quote_depth(next) != quote_depth(prefix) {
+        return false;
+    }
+    quote_depth(prefix) > 0 || next.starts_with(prefix)
 }
 
 /// Render one diagram fence: the language, its source, the optional format
@@ -1862,28 +1889,22 @@ mod tests {
         );
     }
 
+    /// An index of one post, `Target`, whose note is `raw`.
+    fn index_of(raw: &str) -> VaultIndex {
+        let mut index = index_with_target();
+        index.posts[0].raw_content = raw.to_string();
+        index
+    }
+
     #[test]
-    fn test_code_in_a_callout_title_is_escaped_into_the_title() {
-        let (mask, mark) = hidden_code();
-        for (opener, title_tag) in [
-            ("> [!note]", "div"),
-            ("> [!note]-", "summary"),
-            ("> [!note]+", "summary"),
-        ] {
-            let content = convert_callouts(&format!("{opener} see {mark}\n> body {mark}"), &mask);
-            let content = mask.restore(&content);
-            assert!(
-                content.contains(&format!(
-                    r#"<{title_tag} class="callout-title">see {CODE_AS_TEXT}</{title_tag}>"#
-                )),
-                "{opener}: {content}"
-            );
-            // The body is Markdown again, after a blank line: the code is
-            // back where the note had it.
-            assert!(
-                content.contains("\n\nbody `\"><script>`\n\n"),
-                "{opener}: {content}"
-            );
+    fn test_a_callout_stays_the_quote_it_is_with_its_code() {
+        // No pass writes a callout into HTML. The site's renderer makes it
+        // out of the quote, and reads the code in its title and its body as
+        // the note has it.
+        for opener in ["> [!note]", "> [!note]-", "> [!note]+", "> [!my-type]"] {
+            let note = format!("{opener} see `\"><script>`\n> body `\"><script>`\n\nafter\n");
+            let (content, _) = transform_note(&index_of(&note), 0, None, &INLINE);
+            assert_eq!(content.trim_end(), note.trim_end(), "{opener}");
         }
     }
 
@@ -1927,6 +1948,133 @@ mod tests {
         assert_eq!(
             mask.restore(&result),
             "````md\n```d2\nA -> B\n```\n````\n\n~~~\n```mermaid\ngraph TD\n```\n~~~\n\n<svg></svg>\n"
+        );
+    }
+
+    /// Runs the diagram pass over `text` the way a note goes through it, its
+    /// code taken out first. Returns what was given to the renderer and the
+    /// text that comes out, its code back. Every diagram becomes `html`.
+    fn diagrams_of(text: &str, html: &str) -> (Vec<String>, String) {
+        let mut mask = CodeMask::default();
+        let content = mask.hide(text);
+        let mut rendered = Vec::new();
+        let result = render_diagram_blocks_with(
+            &content,
+            "my-slug",
+            &INLINE,
+            &mask,
+            |lang, source, _f, _c, _slug, _a| {
+                rendered.push(format!("{lang}: {source}"));
+                html.to_string()
+            },
+        );
+        (rendered, mask.restore(&result))
+    }
+
+    #[test]
+    fn test_a_diagram_in_a_callout_a_quote_or_a_list_item_is_rendered_in_place() {
+        let text = "\
+> [!note] 도표
+> ```mermaid
+> graph TD
+>   A --> B
+>
+>   B --> C
+> ```
+
+- 항목
+  ```d2
+  A -> B
+  ```
+- 다음
+
+> > ```typst
+> > x
+> > ```
+";
+        let (rendered, result) = diagrams_of(text, "<svg></svg>");
+        assert_eq!(
+            rendered,
+            [
+                "mermaid: graph TD\n  A --> B\n\n  B --> C\n",
+                "d2: A -> B\n",
+                "typst: x\n"
+            ]
+        );
+        assert_eq!(
+            result,
+            "> [!note] 도표\n> <svg></svg>\n\n- 항목\n  <svg></svg>\n- 다음\n\n> > <svg></svg>\n"
+        );
+    }
+
+    #[test]
+    fn test_every_line_of_a_rendered_diagram_stays_in_its_block() {
+        let html = "<div>\n<img />\n</div>";
+        let (_, in_a_quote) = diagrams_of("> ```d2\n> A -> B\n> ```\n", html);
+        assert_eq!(in_a_quote, "> <div>\n> <img />\n> </div>\n");
+        let (_, in_an_item) = diagrams_of("1. 항목\n   ```d2\n   A -> B\n   ```\n", html);
+        assert_eq!(in_an_item, "1. 항목\n   <div>\n   <img />\n   </div>\n");
+        // A diagram that fails comes back as its code block, in its block too.
+        let (_, failed) = diagrams_of("> ```d2\n> A -> B\n> ```\n", "```d2\nA -> B\n```");
+        assert_eq!(failed, "> ```d2\n> A -> B\n> ```\n");
+    }
+
+    #[test]
+    fn test_text_right_below_a_diagram_is_set_apart_by_a_blank_line() {
+        // What a diagram becomes is HTML. Without the blank line the reader
+        // would take the next line as more of that HTML.
+        let (_, top) = diagrams_of("```d2\nA\n```\n다음 글 `<b>`\n", "<svg></svg>");
+        assert_eq!(top, "<svg></svg>\n\n다음 글 `<b>`\n");
+        let (_, quote) = diagrams_of("> ```d2\n> A\n> ```\n> 다음 글\n", "<svg></svg>");
+        assert_eq!(quote, "> <svg></svg>\n>\n> 다음 글\n");
+        let (_, item) = diagrams_of(
+            "- 항목\n  ```d2\n  A\n  ```\n  이어지는 글\n- 다음\n",
+            "<svg></svg>",
+        );
+        assert_eq!(item, "- 항목\n  <svg></svg>\n\n  이어지는 글\n- 다음\n");
+        // A blank line that is there already, and text that has left the
+        // block, need none.
+        let (_, blank) = diagrams_of("```d2\nA\n```\n\n다음 글\n", "<svg></svg>");
+        assert_eq!(blank, "<svg></svg>\n\n다음 글\n");
+        let (_, left) = diagrams_of("> ```d2\n> A\n> ```\n밖의 글\n", "<svg></svg>");
+        assert_eq!(left, "> <svg></svg>\n밖의 글\n");
+    }
+
+    #[test]
+    fn test_a_fence_that_its_block_does_not_close_is_left_alone() {
+        for text in [
+            // The quote ends before the fence is closed; the fence below is
+            // another code block.
+            "> ```mermaid\n> graph TD\n\n```\ncode\n```\n",
+            // The same, with the other block in a quote of its own.
+            "> ```mermaid\n> graph TD\n\n> ```\n> code\n> ```\n",
+            // A fence that is closed one quote deeper is not closed.
+            "> ```mermaid\n> graph TD\n> > ```\n",
+            // The list item ends before the fence is closed.
+            "- 항목\n  ```d2\n  A -> B\n\n문단\n\n```\ncode\n```\n",
+            // The same, and the line that ends the item holds a code span,
+            // which stands as a mark in its line the way a line of code does.
+            "- 항목\n  ```d2\n  A -> B\n글과 `코드` 줄\n  ```\n",
+        ] {
+            let (rendered, result) = diagrams_of(text, "<svg></svg>");
+            assert!(rendered.is_empty(), "{text:?} rendered {rendered:?}");
+            assert_eq!(result, text);
+        }
+    }
+
+    #[test]
+    fn test_a_fence_between_the_lines_of_an_html_block_is_rendered_as_before() {
+        // To the parser this fence is text of the HTML block, not a code
+        // block, so its lines carry no marks. At the top of a note the pass
+        // reads on to the next line of backticks, as it always did.
+        let (rendered, result) = diagrams_of(
+            "<details>\n<summary>도표</summary>\n```d2\nA -> B\n```\n</details>\n",
+            "<svg></svg>",
+        );
+        assert_eq!(rendered, ["d2: A -> B\n"]);
+        assert_eq!(
+            result,
+            "<details>\n<summary>도표</summary>\n<svg></svg>\n\n</details>\n"
         );
     }
 

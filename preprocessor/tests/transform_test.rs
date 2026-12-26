@@ -22,13 +22,17 @@ fn test_alias_links_use_alias_text() {
     assert!(result.contains(r#"<a href="/posts/simple-post">alias link</a>"#));
 }
 
+/// A callout is published as the quote the note has. The site's renderer
+/// makes the callout out of it (site/src/lib/callouts.ts), so the Markdown
+/// parser there decides what belongs to it.
 #[test]
-fn test_callouts_converted_to_divs() {
+fn test_callouts_stay_quotes_for_the_site() {
     let index = fixture_setup();
     let post_idx = index.slug_map["post-with-callouts"];
     let result = transform_content(&index, post_idx);
-    assert!(result.contains(r#"<div class="callout callout-note">"#));
-    assert!(result.contains(r#"<div class="callout callout-warning">"#));
+    assert!(result.contains("> [!note] Important Note\n> This is a note callout.\n"));
+    assert!(result.contains("> [!warning]\n> This is a warning without a title.\n"));
+    assert!(!result.contains("class=\"callout"), "{result}");
 }
 
 #[test]

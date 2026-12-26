@@ -1057,16 +1057,24 @@ export const rows = Object.freeze([
     name: '콜아웃 기본',
     kind: 'core',
     status: 'same',
-    html: [/class="callout callout-info"/, /class="callout-title"[^>]*>알림 제목/, /알림 내용/],
+    html: [
+      /class="callout callout-info"/,
+      /class="callout-title"[^>]*><span[^>]*>알림 제목<\/span>/,
+      /알림 내용/,
+    ],
   },
   {
     id: 'g04',
     family: '인용·콜아웃',
     name: '제목 없는 콜아웃은 종류 이름이 제목',
     kind: 'core',
-    status: 'gap',
-    today: '제목 줄(종류 이름)이 없습니다.',
-    html: [/class="callout callout-tip"/, /class="callout-title"/],
+    status: 'same',
+    html: [
+      /class="callout callout-tip"/,
+      /class="callout-title"[^>]*><span[^>]*>Tip<\/span>/,
+      /<summary class="callout-title"[^>]*><span[^>]*>Faq<\/span>/,
+      /팁 내용/,
+    ],
   },
   {
     id: 'g05',
@@ -1089,10 +1097,14 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 안의 콜아웃',
     kind: 'core',
-    status: 'gap',
-    today: '안쪽 콜아웃이 인용문이 되고 `[!todo]`가 글자로 보입니다.',
-    html: [/callout-question[\s\S]*callout-todo/],
-    noHtml: [/\[!todo\]/],
+    status: 'same',
+    // Each callout opens inside the one before it and none has closed yet.
+    html: [
+      /^<div class="callout callout-question">(?:(?!<\/div>\s*<\/div>)[\s\S])*<div class="callout callout-todo">(?:(?!<\/div>\s*<\/div>)[\s\S])*<div class="callout callout-example">/,
+      /안쪽 내용/,
+      /더 안쪽 내용/,
+    ],
+    noHtml: [/\[!todo\]/, /\[!example\]/, /<blockquote/],
   },
   {
     id: 'g08',
@@ -1105,12 +1117,15 @@ export const rows = Object.freeze([
   {
     id: 'g09',
     family: '인용·콜아웃',
-    name: '모르는 종류는 note 모양으로',
+    name: '모르는 종류도 콜아웃이 된다',
     kind: 'core',
-    status: 'gap',
-    today: '콜아웃이 되지 않고 인용문에 `[!종류]`가 글자로 보입니다.',
-    html: [/class="callout[^"]*"/, /내 종류/],
-    noHtml: [/\[!my-custom\]/],
+    status: 'same',
+    html: [
+      /<div class="callout[^"]*">/,
+      /class="callout-title"[^>]*><span[^>]*>내 종류<\/span>/,
+      /<p>내용<\/p>/,
+    ],
+    noHtml: [/\[!my-custom\]/, /<blockquote/],
   },
   {
     id: 'g10',
@@ -1138,10 +1153,9 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '목록 안의 콜아웃',
     kind: 'core',
-    status: 'gap',
-    today: '콜아웃이 되지 않고 인용문에 `[!note]`가 글자로 보입니다.',
-    html: [/<li>[\s\S]*class="callout callout-note"/],
-    noHtml: [/\[!note\]/],
+    status: 'same',
+    html: [/<li>[\s\S]*class="callout callout-note"[\s\S]*<p>내용<\/p>\s*<\/div>\s*<\/li>/],
+    noHtml: [/\[!note\]/, /<blockquote/],
   },
   {
     id: 'g13',
@@ -1158,8 +1172,8 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 제목 안의 문법',
     kind: 'core',
-    status: 'gap',
-    today: '제목의 `**굵게**`는 글자 그대로, 링크는 태그 글자로 보입니다.',
+    status: 'same',
+    restsOn: ['known'],
     html: [
       /class="callout-title"[^>]*>[\s\S]*<strong>굵은<\/strong>/,
       /class="callout-title"[^>]*>[\s\S]*<a href="\/posts\/target-note\/?">/,
@@ -1180,11 +1194,52 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 바로 다음 줄(빈 줄 없이)의 글',
     kind: 'core',
-    status: 'gap',
-    today:
-      '다음 줄이 콜아웃 태그에 붙은 HTML로 읽혀 마크다운이 풀리지 않습니다. 백틱이 글자로 보이고, 코드로 적은 `<b>`가 태그로 들어갑니다.',
+    status: 'same',
     html: [/class="callout callout-note"/, /<code>&#x3C;b>코드&#x3C;\/b><\/code>/],
     noHtml: [/<b>코드<\/b>/],
+  },
+  {
+    id: 'g17',
+    family: '인용·콜아웃',
+    name: '모르는 종류의 모양은 note',
+    kind: 'core',
+    status: 'gap',
+    today:
+      '콜아웃은 되지만 note의 색이 아니라 사이트의 기본 모양(회색)으로 나옵니다. 스타일(`callouts.css`)이 그렇게 정해 두었습니다.',
+    html: [/<div class="callout callout-my-custom callout-note">/],
+  },
+  {
+    id: 'g18',
+    family: '인용·콜아웃',
+    name: '빈 줄 없이 이어 쓴 줄은 콜아웃의 마지막 문단에 이어진다',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /<p>알림 내용\s*이어 쓴 줄<\/p>\s*<\/div>\s*<p>다음 문단<\/p>/,
+      /^<div class="callout callout-note">/,
+    ],
+  },
+  {
+    id: 'g19',
+    family: '인용·콜아웃',
+    name: '백슬래시로 막은 \\[!note] 는 인용문의 글자',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/<blockquote>\s*<p>\[!note\] 글자/],
+    noHtml: [/class="callout/],
+  },
+  {
+    id: 'g20',
+    family: '인용·콜아웃',
+    name: '접히는 콜아웃 안의 콜아웃과 목록',
+    kind: 'core',
+    status: 'same',
+    html: [
+      /<details class="callout callout-faq">\s*<summary class="callout-title">[\s\S]*<div class="callout callout-tip">[\s\S]*<li>목록 하나<\/li>[\s\S]*<\/details>/,
+    ],
+    noHtml: [/\[!tip\]/, /<blockquote/],
   },
 
   // ── 목록
@@ -2181,6 +2236,15 @@ export const rows = Object.freeze([
     status: 'same',
     text: [/```mermaid/, /graph TD; A-->B;/],
     noHtml: [/<img/, /<svg/, /<figure/, /class="diagram/],
+  },
+  {
+    id: 'o04',
+    family: '다이어그램',
+    name: '콜아웃, 인용문, 목록 항목 안의 mermaid 코드 블록',
+    kind: 'core',
+    status: 'same',
+    unjudged:
+      '바깥 도구(`mmdc`)로 그려야 해서 이 검사에서 뺐습니다. 펜스를 찾아 제자리에 써 넣는 일은 전처리기의 단위 테스트(`transform.rs`, 그리는 도구를 가짜로 바꿔 끼움)가 봅니다. 2026-12-26에 실제 도구로 발행하고 사이트 렌더러로 그려 확인했습니다.',
   },
 
   // ── HTML

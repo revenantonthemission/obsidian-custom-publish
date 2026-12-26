@@ -327,8 +327,8 @@ fn cell_around(text: &str, line: &Range<usize>, at: usize, count_pairs: bool) ->
 /// out of a text. Noncharacters: no text a person wrote holds them, and to
 /// Markdown and to every pattern in the preprocessor they are plain
 /// characters that match nothing.
-const MASK_OPEN: char = '\u{FDD0}';
-const MASK_CLOSE: char = '\u{FDD1}';
+pub(crate) const MASK_OPEN: char = '\u{FDD0}';
+pub(crate) const MASK_CLOSE: char = '\u{FDD1}';
 
 /// Code and math taken out of a text while passes that know neither run
 /// over it.

@@ -45,10 +45,10 @@ const LONGEST_NOTE = 40;
  *   outside code by design (row l15 of the syntax contract);
  * - a line that starts with `: `: the site reads definition lists, Obsidian
  *   does not, and such a line ends a list item on the site only (row t01);
- * - a line right after a callout or an image embed: the preprocessor writes
- *   both as HTML, and the site reads the next line as part of that HTML
- *   (rows g16 and e30). The callout piece ends with a blank line for that
- *   reason, and `![[y]]` names no image;
+ * - a line right after an image embed: the preprocessor writes the image as
+ *   HTML, and the site reads the next line as part of that HTML (row e30).
+ *   `![[y]]` names no image for that reason. A callout is no longer written
+ *   as HTML: it stays a quote, and a line may follow it directly (row g16);
  * - a link alias that begins or ends with a backtick: when the link's note
  *   does not exist the alias is left as plain text, and its backtick joins
  *   the run next to it. The alias here keeps its code strictly inside.
@@ -89,7 +89,7 @@ const PIECES: readonly (readonly [number, string])[] = [
   [1, '[[x]]'],
   [1, '[[x|y `z` w]]'],
   [1, '![[y]]'],
-  [1, '> [!note] t\n\n'],
+  [1, '> [!note] t\n'],
   [1, '=='],
   [1, '*'],
   [1, '~~'],
