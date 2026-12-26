@@ -90,8 +90,9 @@ if (meta.hub_parent) {
         )}
       </header>
       {/* SECURITY: set:html trusts the vault content. rehype-raw passes through HTML from the
-          preprocessor (callout divs, wikilink anchors). This is safe for a personal vault but
-          must be revisited if the vault ever accepts third-party content. */}
+          preprocessor (wikilink anchors, diagrams) and HTML written in a note. This is safe
+          for a personal vault but must be revisited if the vault ever accepts third-party
+          content. */}
       <div class="post-content" set:html={content} />
     </article>
 

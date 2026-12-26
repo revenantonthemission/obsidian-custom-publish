@@ -135,19 +135,13 @@ fn page_images_go_to_assets_pages_and_post_images_stay() {
     );
     assert_eq!(read(out.path(), "assets/photo.png"), "post photo");
     let page = read(out.path(), "pages/about.md");
-    assert!(
-        page.contains(r#"<img src="/assets/pages/photo.png" alt="" />"#),
-        "{page}"
-    );
+    assert!(page.contains("![](/assets/pages/photo.png)"), "{page}");
     assert!(
         page.contains("![사진](/assets/pages/portrait.png)"),
         "{page}"
     );
     let post = read(out.path(), "posts/alpha.md");
-    assert!(
-        post.contains(r#"<img src="/assets/photo.png" alt="" />"#),
-        "{post}"
-    );
+    assert!(post.contains("![](/assets/photo.png)"), "{post}");
 }
 
 /// The fixture page image lands in `assets/pages/portrait.png`.
@@ -420,10 +414,7 @@ fn dot_dot_in_an_image_embed_never_escapes_output() {
 
     assert_eq!(read(&out, "assets/x.png"), "x bytes");
     let gamma = read(&out, "posts/gamma.md");
-    assert!(
-        gamma.contains(r#"<img src="/assets/x.png" alt="" />"#),
-        "{gamma}"
-    );
+    assert!(gamma.contains("![](/assets/x.png)"), "{gamma}");
     assert!(!gamma.contains(".."), "{gamma}");
     let mut after = hash_tree(&pair.root);
     after.retain(|rel, _| !rel.starts_with("work/out"));

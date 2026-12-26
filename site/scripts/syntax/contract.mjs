@@ -72,6 +72,16 @@ export const SUPPORT_NOTES = Object.freeze([
   'Code Section Note.md',
   'Comment Link Target.md',
   'Commented Note.md',
+  'Embed Depth 1.md',
+  'Embed Depth 2.md',
+  'Embed Depth 3.md',
+  'Embed Depth 4.md',
+  'Embed Depth 5.md',
+  'Embed Depth 6.md',
+  'Embed Lines.md',
+  'Embed Loop A.md',
+  'Embed Loop B.md',
+  'Embed Picture.md',
   'Embedder.md',
   'Own Links Note.md',
   'Sub/Nested Target.md',
@@ -743,8 +753,7 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '바깥 그림 크기 ![글|100](주소)',
     kind: 'core',
-    status: 'gap',
-    today: '너비가 적용되지 않고 설명이 `글|100`으로 나옵니다.',
+    status: 'same',
     html: [/<img[^>]*width="100"/, /alt="바깥 그림"/],
     noHtml: [/alt="바깥 그림\|100"/],
   },
@@ -827,8 +836,8 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '임베드 안의 임베드',
     kind: 'core',
-    status: 'gap',
-    today: '안쪽 임베드가 풀리지 않고 `!` 뒤에 링크로 나옵니다.',
+    status: 'same',
+    restsOn: ['report'],
     html: [/임베더 앞 문장/, /섹션 둘의 내용/],
     noHtml: [/!\s*<a /, /!\[\[/, /^!|>!</],
   },
@@ -865,8 +874,7 @@ export const rows = Object.freeze([
     family: '임베드',
     name: 'avif 그림',
     kind: 'core',
-    status: 'gap',
-    today: '그림이 실리지 않고 파일 이름 글자만 나옵니다.',
+    status: 'same',
     html: [/<img[^>]*src="\/assets\/photo\.avif"/],
   },
   {
@@ -902,8 +910,7 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '그림에 붙은 #outline 같은 꼬리',
     kind: 'core',
-    status: 'gap',
-    today: '그림이 실리지 않고 파일 이름 글자만 나옵니다.',
+    status: 'same',
     html: [/<img[^>]*src="\/assets\/test-image\.png/],
   },
   {
@@ -940,9 +947,7 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '그림 임베드 바로 다음 줄(빈 줄 없이)의 글',
     kind: 'core',
-    status: 'gap',
-    today:
-      '다음 줄이 그림 태그에 붙은 HTML로 읽혀 마크다운이 풀리지 않습니다. 백틱이 글자로 보이고, 코드로 적은 `<b>`가 태그로 들어갑니다.',
+    status: 'same',
     html: [/<img[^>]*src="\/assets\/test-image\.png"/, /<code>&#x3C;b>코드&#x3C;\/b><\/code>/],
     noHtml: [/<b>코드<\/b>/],
   },
@@ -964,6 +969,195 @@ export const rows = Object.freeze([
     html: [/<blockquote>/, /인용 블록 문장/],
     noHtml: [/Target Note#/],
     noText: [/\^quote-block/],
+  },
+  {
+    id: 'e33',
+    family: '임베드',
+    name: '#invert 뒤에 너비 ![[그림.png#invert|100]]',
+    kind: 'core',
+    status: 'same',
+    html: [/<img[^>]*src="\/assets\/test-image\.png#invert"/, /<img[^>]*width="100"/],
+  },
+  {
+    id: 'e34',
+    family: '임베드',
+    name: '다크 모드에서 그림 색 뒤집기 ![[그림.png#invert]]',
+    kind: 'core',
+    status: 'gap',
+    today:
+      '그림은 실리지만 색을 뒤집지 않습니다. 그림 주소 끝에 `#invert`가 남으므로 스타일 규칙 하나(`img[src$="#invert"]`)면 됩니다. 스타일 파일은 보호 경로라 변경 창에서 합니다.',
+    unjudged: '색을 뒤집는 것은 스타일의 일이라 HTML로 판정하지 못합니다.',
+  },
+  {
+    id: 'e35',
+    family: '임베드',
+    name: '그림의 대체 글(alt)에 설명의 구두점이 글자 그대로',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/alt="값 \*강조\* _밑줄_ \[괄호\] <꺾쇠> a\|b"/],
+  },
+  {
+    id: 'e36',
+    family: '임베드',
+    name: '설명 뒤에 크기 ![[그림.png|설명|100]]',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['own'],
+    html: [/<img[^>]*width="100"/, /alt="그림 설명"/],
+    noHtml: [/alt="그림 설명\|100"/],
+  },
+  {
+    id: 'e37',
+    family: '임베드',
+    name: '파일 이름에 빈칸과 괄호가 있는 그림',
+    kind: 'core',
+    status: 'same',
+    html: [/<img[^>]*src="\/assets\/Pasted%20image%20%281%29\.png"[^>]*width="1"/],
+  },
+
+  // What an embedded note brings with it, and where its lines stand. The
+  // help page "Embed files" says nothing about an embed inside an embedded
+  // note or about an embed inside another block; "Callouts" says that a
+  // callout supports embeds. Where the lines stand is decided with a parser
+  // (preprocessor/src/layout.rs), and each row holds the whole page to its
+  // structure: a line that leaves its block fails the row.
+  {
+    id: 'e38',
+    family: '임베드',
+    name: '임베드한 노트 안의 그림',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/그림을 가진 노트의 글/, /<img[^>]*src="\/assets\/test-image\.png"[^>]*width="40"/],
+    noText: [/!|40/],
+  },
+  {
+    id: 'e39',
+    family: '임베드',
+    name: '콜아웃 안에 임베드한 여러 줄짜리 노트는 콜아웃 안에',
+    kind: 'core',
+    status: 'same',
+    html: [
+      /^<div class="callout callout-note">[\s\S]*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/div>\s*<p>콜아웃 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e40',
+    family: '임베드',
+    name: '인용문 안에 임베드한 여러 줄짜리 노트는 인용문 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<blockquote>\s*<p>인용 앞 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/blockquote>\s*<p>인용 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e41',
+    family: '임베드',
+    name: '목록 항목 안에 임베드한 여러 줄짜리 노트는 그 항목 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<ul>\s*<li>\s*<p>항목 하나<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?항목 둘(<\/p>)?\s*<\/li>\s*<\/ul>\s*<p>목록 밖의 글<\/p>\s*$/,
+    ],
+  },
+  {
+    id: 'e42',
+    family: '임베드',
+    name: '탭으로 들여쓴 안쪽 항목에 임베드한 노트는 그 항목 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<ul>\s*<li>\s*(<p>)?바깥(<\/p>)?\s*<ul>\s*<li>\s*<p>안<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?안의 다음(<\/p>)?\s*<\/li>\s*<\/ul>\s*<\/li>\s*<li>\s*(<p>)?바깥의 다음(<\/p>)?\s*<\/li>\s*<\/ul>\s*$/,
+    ],
+  },
+  {
+    id: 'e43',
+    family: '임베드',
+    name: '각주 안에 임베드한 여러 줄짜리 노트는 각주 안에',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<p>본문<sup>[\s\S]*?<\/sup><\/p>\s*<p>각주 밖의 글<\/p>\s*<section[^>]*class="footnotes"[^>]*>[\s\S]*<li id="user-content-fn-1">\s*<p>각주 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>/,
+    ],
+  },
+  {
+    id: 'e44',
+    family: '임베드',
+    name: '표의 칸 안에 임베드한 한 줄짜리 노트',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/<td>한글 이름 노트의 내용이에요\.<\/td>/],
+  },
+  {
+    id: 'e45',
+    family: '임베드',
+    name: '표의 칸 안에 임베드한 여러 줄짜리 노트',
+    kind: 'core',
+    status: 'gap',
+    restsOn: ['known'],
+    today:
+      '글이 실리지 않고 그 노트로 가는 링크가 칸에 남습니다. 빌드가 경고합니다. 마크다운 표의 칸은 한 줄만 담습니다.',
+    html: [/<td>[\s\S]*가져온 첫 문단[\s\S]*가져온 둘째 문단[\s\S]*가져온 항목[\s\S]*<\/td>/],
+  },
+  {
+    id: 'e46',
+    family: '임베드',
+    name: '같은 노트의 한 부분 ![[#제목]], ![[#^id]]',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /원래 자리의 글이에요\.[\s\S]*원래 자리의 글이에요\./,
+      /블록 하나의 글이에요\.[\s\S]*블록 하나의 글이에요\./,
+    ],
+    noText: [/!/, /\^own-block/],
+  },
+  // Obsidian's help says nothing about notes that embed each other or about
+  // how deep embeds go. A forum report puts a limit at five (the address is
+  // in the document); what the site does at the limit and in a loop is this
+  // repository's rule (preprocessor/src/transform.rs, `Embeds`).
+  {
+    id: 'e47',
+    family: '임베드',
+    name: '서로 임베드하는 두 노트 (다시 만난 노트는 링크로 남기고 경고)',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['own'],
+    html: [
+      /^<p>고리 하나의 글이에요\.<\/p>\s*<p>고리 둘의 글이에요\.<\/p>\s*<p><a href="\/posts\/embed-loop-a\/?">Embed Loop A<\/a><\/p>\s*$/,
+    ],
+    warns: [/!\[\[Embed Loop A\]\] in 'e47' embeds text that it stands in; left as a link/],
+  },
+  {
+    id: 'e48',
+    family: '임베드',
+    name: '임베드 안의 임베드는 다섯 겹까지 (그 뒤는 링크로 남기고 경고)',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['report', 'own'],
+    html: [
+      /^<p>겹 하나의 글이에요\.<\/p>\s*<p>겹 둘의 글이에요\.<\/p>\s*<p>겹 셋의 글이에요\.<\/p>\s*<p>겹 넷의 글이에요\.<\/p>\s*<p>겹 다섯의 글이에요\.<\/p>\s*<p><a href="\/posts\/embed-depth-6\/?">Embed Depth 6<\/a><\/p>\s*$/,
+    ],
+    noHtml: [/겹 여섯의 글/],
+    warns: [/!\[\[Embed Depth 6\]\] in 'e48' is more than 5 embeds deep; left as a link/],
+  },
+  {
+    id: 'e49',
+    family: '임베드',
+    name: '문장 가운데에 임베드한 노트는 앞뒤 글과 떨어져 따로 놓임',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /^<p>앞 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<p>뒤 글<\/p>\s*$/,
+    ],
   },
 
   // ── 블록 ID
@@ -1057,16 +1251,24 @@ export const rows = Object.freeze([
     name: '콜아웃 기본',
     kind: 'core',
     status: 'same',
-    html: [/class="callout callout-info"/, /class="callout-title"[^>]*>알림 제목/, /알림 내용/],
+    html: [
+      /class="callout callout-info"/,
+      /class="callout-title"[^>]*><span[^>]*>알림 제목<\/span>/,
+      /알림 내용/,
+    ],
   },
   {
     id: 'g04',
     family: '인용·콜아웃',
     name: '제목 없는 콜아웃은 종류 이름이 제목',
     kind: 'core',
-    status: 'gap',
-    today: '제목 줄(종류 이름)이 없습니다.',
-    html: [/class="callout callout-tip"/, /class="callout-title"/],
+    status: 'same',
+    html: [
+      /class="callout callout-tip"/,
+      /class="callout-title"[^>]*><span[^>]*>Tip<\/span>/,
+      /<summary class="callout-title"[^>]*><span[^>]*>Faq<\/span>/,
+      /팁 내용/,
+    ],
   },
   {
     id: 'g05',
@@ -1089,10 +1291,14 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 안의 콜아웃',
     kind: 'core',
-    status: 'gap',
-    today: '안쪽 콜아웃이 인용문이 되고 `[!todo]`가 글자로 보입니다.',
-    html: [/callout-question[\s\S]*callout-todo/],
-    noHtml: [/\[!todo\]/],
+    status: 'same',
+    // Each callout opens inside the one before it and none has closed yet.
+    html: [
+      /^<div class="callout callout-question">(?:(?!<\/div>\s*<\/div>)[\s\S])*<div class="callout callout-todo">(?:(?!<\/div>\s*<\/div>)[\s\S])*<div class="callout callout-example">/,
+      /안쪽 내용/,
+      /더 안쪽 내용/,
+    ],
+    noHtml: [/\[!todo\]/, /\[!example\]/, /<blockquote/],
   },
   {
     id: 'g08',
@@ -1105,12 +1311,15 @@ export const rows = Object.freeze([
   {
     id: 'g09',
     family: '인용·콜아웃',
-    name: '모르는 종류는 note 모양으로',
+    name: '모르는 종류도 콜아웃이 된다',
     kind: 'core',
-    status: 'gap',
-    today: '콜아웃이 되지 않고 인용문에 `[!종류]`가 글자로 보입니다.',
-    html: [/class="callout[^"]*"/, /내 종류/],
-    noHtml: [/\[!my-custom\]/],
+    status: 'same',
+    html: [
+      /<div class="callout[^"]*">/,
+      /class="callout-title"[^>]*><span[^>]*>내 종류<\/span>/,
+      /<p>내용<\/p>/,
+    ],
+    noHtml: [/\[!my-custom\]/, /<blockquote/],
   },
   {
     id: 'g10',
@@ -1138,10 +1347,9 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '목록 안의 콜아웃',
     kind: 'core',
-    status: 'gap',
-    today: '콜아웃이 되지 않고 인용문에 `[!note]`가 글자로 보입니다.',
-    html: [/<li>[\s\S]*class="callout callout-note"/],
-    noHtml: [/\[!note\]/],
+    status: 'same',
+    html: [/<li>[\s\S]*class="callout callout-note"[\s\S]*<p>내용<\/p>\s*<\/div>\s*<\/li>/],
+    noHtml: [/\[!note\]/, /<blockquote/],
   },
   {
     id: 'g13',
@@ -1158,8 +1366,8 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 제목 안의 문법',
     kind: 'core',
-    status: 'gap',
-    today: '제목의 `**굵게**`는 글자 그대로, 링크는 태그 글자로 보입니다.',
+    status: 'same',
+    restsOn: ['known'],
     html: [
       /class="callout-title"[^>]*>[\s\S]*<strong>굵은<\/strong>/,
       /class="callout-title"[^>]*>[\s\S]*<a href="\/posts\/target-note\/?">/,
@@ -1180,11 +1388,52 @@ export const rows = Object.freeze([
     family: '인용·콜아웃',
     name: '콜아웃 바로 다음 줄(빈 줄 없이)의 글',
     kind: 'core',
-    status: 'gap',
-    today:
-      '다음 줄이 콜아웃 태그에 붙은 HTML로 읽혀 마크다운이 풀리지 않습니다. 백틱이 글자로 보이고, 코드로 적은 `<b>`가 태그로 들어갑니다.',
+    status: 'same',
     html: [/class="callout callout-note"/, /<code>&#x3C;b>코드&#x3C;\/b><\/code>/],
     noHtml: [/<b>코드<\/b>/],
+  },
+  {
+    id: 'g17',
+    family: '인용·콜아웃',
+    name: '모르는 종류의 모양은 note',
+    kind: 'core',
+    status: 'gap',
+    today:
+      '콜아웃은 되지만 note의 색이 아니라 사이트의 기본 모양(회색)으로 나옵니다. 스타일(`callouts.css`)이 그렇게 정해 두었습니다.',
+    html: [/<div class="callout callout-my-custom callout-note">/],
+  },
+  {
+    id: 'g18',
+    family: '인용·콜아웃',
+    name: '빈 줄 없이 이어 쓴 줄은 콜아웃의 마지막 문단에 이어진다',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /<p>알림 내용\s*이어 쓴 줄<\/p>\s*<\/div>\s*<p>다음 문단<\/p>/,
+      /^<div class="callout callout-note">/,
+    ],
+  },
+  {
+    id: 'g19',
+    family: '인용·콜아웃',
+    name: '백슬래시로 막은 \\[!note] 는 인용문의 글자',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [/<blockquote>\s*<p>\[!note\] 글자/],
+    noHtml: [/class="callout/],
+  },
+  {
+    id: 'g20',
+    family: '인용·콜아웃',
+    name: '접히는 콜아웃 안의 콜아웃과 목록',
+    kind: 'core',
+    status: 'same',
+    html: [
+      /<details class="callout callout-faq">\s*<summary class="callout-title">[\s\S]*<div class="callout callout-tip">[\s\S]*<li>목록 하나<\/li>[\s\S]*<\/details>/,
+    ],
+    noHtml: [/\[!tip\]/, /<blockquote/],
   },
 
   // ── 목록
@@ -2182,6 +2431,15 @@ export const rows = Object.freeze([
     text: [/```mermaid/, /graph TD; A-->B;/],
     noHtml: [/<img/, /<svg/, /<figure/, /class="diagram/],
   },
+  {
+    id: 'o04',
+    family: '다이어그램',
+    name: '콜아웃, 인용문, 목록 항목 안의 mermaid 코드 블록',
+    kind: 'core',
+    status: 'same',
+    unjudged:
+      '바깥 도구(`mmdc`)로 그려야 해서 이 검사에서 뺐습니다. 펜스를 찾아 제자리에 써 넣는 일은 전처리기의 단위 테스트(`transform.rs`, 그리는 도구를 가짜로 바꿔 끼움)가 봅니다. 2026-12-26에 실제 도구로 발행하고 사이트 렌더러로 그려 확인했습니다.',
+  },
 
   // ── HTML
   {
@@ -2238,6 +2496,18 @@ export const rows = Object.freeze([
     today: '`<style>`이 그대로 들어가 페이지 전체에 적용됩니다.',
     html: [/글/],
     noHtml: [/<style/],
+  },
+  {
+    id: 'p07',
+    family: 'HTML',
+    name: 'HTML 블록 안의 위키링크, 형광펜, 임베드도 풀지 않음',
+    kind: 'core',
+    status: 'gap',
+    restsOn: ['known'],
+    today:
+      'HTML 블록 안의 위키링크는 링크가, 형광펜은 형광펜이 되고, 그림 임베드는 `![](주소)`라는 글자로 보입니다. 전처리기가 HTML 블록 안의 줄도 바꾸기 때문입니다.',
+    html: [/\[\[Target Note\]\] 와 ==형광== 과 !\[\[test-image\.png\]\]/],
+    noHtml: [/<a [^>]*href="\/posts\/target-note"/, /<mark>/, /<img/, /!\[\]\(/],
   },
 
   // ── 태그

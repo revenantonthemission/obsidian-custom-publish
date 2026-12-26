@@ -166,7 +166,7 @@ fn a_link_in_a_table_is_written_with_an_escaped_bar() {
         out[2..],
         [
             r#"| <a href="/posts/target-note">표 안 이름</a> |"#,
-            r#"| <img src="/assets/figure.png" alt="" width="50" /> |"#,
+            r"| ![\|50](/assets/figure.png) |",
         ]
     );
 }

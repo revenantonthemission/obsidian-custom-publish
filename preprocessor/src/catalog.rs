@@ -339,7 +339,13 @@ fn clash_pair(
 /// own body is not checked: it is never published. An embed written inside
 /// code is text and is skipped. The body is read the way the transform reads
 /// it (`transform::masked_body`), so the check sees every embed that the
-/// transform would bring in.
+/// transform would bring in from the note itself. What an embedded note
+/// embeds in turn is seen where that note is checked.
+///
+/// The transform reads a part of a note on its own when it brings it into
+/// another note, and such a part can show an embed where the whole note
+/// shows code. So the transform keeps the rule a second time and brings
+/// nothing but posts (`transform::Embeds`).
 fn check_embeds(
     index: &VaultIndex,
     kinds: &[Option<EntryKind>],

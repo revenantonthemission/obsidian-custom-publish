@@ -59,13 +59,13 @@ fn test_output_copies_referenced_images() {
 }
 
 #[test]
-fn test_output_post_contains_img_tag() {
+fn test_output_post_contains_the_image() {
     let tmp = TempDir::new().unwrap();
     run_pipeline(tmp.path());
     let post_path = tmp.path().join("posts/post-with-image.md");
     let content = std::fs::read_to_string(&post_path).unwrap();
     assert!(
-        content.contains(r#"<img src="/assets/test-image.png" alt="" />"#),
-        "Post output should contain <img> tag"
+        content.contains("![](/assets/test-image.png)"),
+        "Post output should contain the image"
     );
 }

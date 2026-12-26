@@ -129,19 +129,17 @@ fn the_same_syntax_next_to_code_is_still_read() {
         out.contains(r#"`[[Target]]` 은 코드, <a href="/posts/target">Target</a> 은 링크"#),
         "{out}"
     );
-    assert!(
-        out.contains(r#"<div class="callout callout-note">"#),
-        "{out}"
-    );
+    // The callout is still the quote the note has: the site makes the
+    // callout out of it.
+    assert!(out.contains("\n> [!note] 제목\n> `[[Target]]`"), "{out}");
     assert_eq!(index.block_map["Note"].len(), 1);
 }
 
-/// A pass may match text that holds code. Where it writes that text into a
-/// block of HTML, a callout title, the code is text of that block, the way
-/// it was before code was told apart: escaped, backticks included. Where
-/// the site reads the text as Markdown again, the body of a callout or what
-/// a highlight holds, the code is as the note has it: escaped there, a `<`
-/// would show as `&lt;`.
+/// A pass may match text that holds code. Where the site reads the text as
+/// Markdown again, the title and the body of a callout or what a highlight
+/// holds, the code is as the note has it: escaped there, a `<` would show as
+/// `&lt;`. A callout is not written into HTML at all: it stays the quote it
+/// is, and the site reads its title as Markdown, code included.
 #[test]
 fn code_inside_a_match_is_written_for_the_one_who_reads_it() {
     let note = "> [!note] `<b>` 쓰는 법\n> 본문의 `<b>`\n\n==강조 `<i>` & 끝==\n";
@@ -149,10 +147,9 @@ fn code_inside_a_match_is_written_for_the_one_who_reads_it() {
     let out = body(&index, "note");
 
     assert!(
-        out.contains(r#"<div class="callout-title">`&lt;b&gt;` 쓰는 법</div>"#),
+        out.starts_with("> [!note] `<b>` 쓰는 법\n> 본문의 `<b>`\n\n"),
         "{out}"
     );
-    assert!(out.contains("\n\n본문의 `<b>`\n\n"), "{out}");
     assert!(out.contains("<mark>강조 `<i>` &amp; 끝</mark>"), "{out}");
 }
 

@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::path::Path;
 use std::sync::LazyLock;
 use std::sync::Mutex;
@@ -7,9 +9,12 @@ use regex::Regex;
 use crate::catalog::EntryKind;
 use crate::code::CodeMask;
 use crate::comments::strip_comments;
+use crate::layout::{
+    Layout, Spot, starts_with_a_paragraph, starts_with_a_rule, starts_with_indented_code,
+};
 use crate::syntax::{
-    BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, TRANSCLUSION_RE, WIKILINK_RE,
-    frontmatter_range,
+    BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, OWN_EMBED_RE, TRANSCLUSION_RE,
+    WIKILINK_RE, frontmatter_range,
 };
 use crate::types::VaultIndex;
 
@@ -21,11 +26,12 @@ fn html_escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
-static CALLOUT_START_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^>\s*\[!(\w+)\]([+-])?\s*(.*)$").unwrap());
-
-static FENCE_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?ms)^```(d2|typst|mermaid)([^\n]*)\n(.*?)^```").unwrap());
+/// A line that opens a diagram fence: what stands in front of the fence, the
+/// language, and the rest of the line (the info string). In front of a fence
+/// stand the quote markers and the indentation of the block it sits in: a
+/// quote, a callout, a list item.
+static DIAGRAM_FENCE_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([ \t>]*)```(d2|typst|mermaid)(.*)$").unwrap());
 
 /// Matches the `caption="…"` parameter of a diagram fence's info string.
 /// The caption may be single-quoted, so a caption that carries double quotes
@@ -174,8 +180,8 @@ struct MarkerRecognition {
 /// Transform a post's raw content into clean markdown ready for Astro.
 ///
 /// Handles: frontmatter stripping, image embed conversion, transclusion inlining,
-/// wikilink conversion, callout conversion, and diagram rendering (D2/Typst).
-/// Leaves LaTeX, footnotes, and Mermaid untouched.
+/// wikilink conversion, and diagram rendering (D2, Typst, Mermaid).
+/// Leaves footnotes and callouts as written: the site's renderer reads them.
 pub fn transform_content(index: &VaultIndex, post_idx: usize) -> String {
     transform_content_with_assets(index, post_idx, None).0
 }
@@ -204,7 +210,11 @@ pub fn transform_content_publication(
         dir: asset_dir,
         url: POST_ASSET_URL,
     };
-    transform_note(index, post_idx, kinds, &assets)
+    let (content, images) = transform_note(index, post_idx, kinds, &assets);
+    // In the order of their names: one name written in two notes stands once.
+    let mut names: Vec<String> = images.into_iter().map(|image| image.name).collect();
+    names.dedup();
+    (content, names)
 }
 
 /// URL prefix of post images and diagrams (`assets/` in OUTPUT).
@@ -223,15 +233,27 @@ pub struct AssetTarget<'a> {
     pub url: &'a str,
 }
 
+/// An image file that a published note shows.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ShownImage {
+    /// The name of the file: the final path component only.
+    pub name: String,
+    /// The note that the image is written in, as its place in
+    /// `VaultIndex::posts`: the published note itself, or a post whose text
+    /// an embed brings. The file lies beside that note, not beside the note
+    /// that embeds it.
+    pub written_in: usize,
+}
+
 /// Transform one note for publication: links by `kinds` (BR3.1–BR3.3) and
 /// image and diagram URLs in the `assets` namespace. Returns the transformed
-/// body and the referenced image file names (final path component only).
+/// body and the image files it shows, in the order of their names.
 pub fn transform_note(
     index: &VaultIndex,
     post_idx: usize,
     kinds: Option<&[EntryKind]>,
     assets: &AssetTarget<'_>,
-) -> (String, Vec<String>) {
+) -> (String, Vec<ShownImage>) {
     let raw = &index.posts[post_idx].raw_content;
     let slug = &index.posts[post_idx].slug;
     let is_hub = index.posts[post_idx].is_hub;
@@ -239,10 +261,16 @@ pub fn transform_note(
     // body with its code taken out, so what is written inside code stays as
     // written, and the code comes back at the end.
     let (mut mask, content) = masked_body(raw);
-    let (content, mut images) = convert_image_embeds(&content, assets.url, &mask);
-    let content = resolve_transclusions(&content, index, &mut mask);
-    let (content, markdown_images) = convert_markdown_images(&content, assets.url, &mask);
-    images.extend(markdown_images);
+    // Images and embeds of notes, in the note and in what it embeds.
+    let mut embeds = Embeds {
+        index,
+        kinds,
+        url: assets.url,
+        reading: vec![(post_idx, Part::Whole)],
+        images: Vec::new(),
+    };
+    let content = embeds.resolve(&content, &mut mask);
+    let mut images = embeds.images;
     images.sort();
     images.dedup();
     let content = convert_wikilinks(&content, index, post_idx, kinds, &mask);
@@ -254,7 +282,14 @@ pub fn transform_note(
     };
     let content = inject_block_anchors(&content);
     let content = convert_highlights(&content);
-    let content = convert_callouts(&content, &mask);
+    // A callout stays the quote it is (`> [!note] …`): the site's renderer
+    // makes the callout out of the quote its Markdown parser reads.
+    //
+    // A published body ends with its last line, without a line ending.
+    let content = match content.strip_suffix('\n') {
+        Some(body) => body.to_string(),
+        None => content,
+    };
     let content = render_diagram_blocks(&content, slug, assets, &mask);
     let content = mask.restore(&content);
     // Last, over the text as the site will get it: every formula is written
@@ -275,13 +310,17 @@ pub fn transform_note(
 /// writes, where the code would come back as markup; it stands only where
 /// the note's own text stood.
 pub(crate) fn masked_body(raw: &str) -> (CodeMask, String) {
-    let body = strip_frontmatter(raw);
+    let mut mask = CodeMask::default();
+    let body = hidden(&mut mask, &visible_body(raw));
+    (mask, body)
+}
+
+/// A note's body as it is published: no frontmatter and no hidden text. The
+/// note itself and every note that embeds it read this same text.
+fn visible_body(raw: &str) -> String {
     // The scan already removed comments (`scanner::read_note`). Callers that
     // build an index by hand, as tests do, still get them removed here.
-    let body = strip_comments(&body);
-    let mut mask = CodeMask::default();
-    let body = hidden(&mut mask, &body);
-    (mask, body)
+    strip_comments(&strip_frontmatter(raw))
 }
 
 /// `body` as the passes read it, the note's own or one that it embeds: its
@@ -425,10 +464,28 @@ pub(crate) fn strip_marker_prefixes(text: &str) -> String {
 
 /// Split content into code-fenced and non-fenced segments, applying `f` only to non-fenced parts.
 pub(crate) fn transform_outside_fences(content: &str, mut f: impl FnMut(&str) -> String) -> String {
+    transform_lines_outside_fences(content, |_, line| f(line))
+}
+
+/// `transform_outside_fences` for a pass that has to know where its line
+/// stands: `f` gets the place in `content` where the line starts, and the
+/// line.
+fn transform_lines_outside_fences(
+    content: &str,
+    mut f: impl FnMut(usize, &str) -> String,
+) -> String {
     let mut result = String::with_capacity(content.len());
     let mut in_fence = false;
+    let mut start = 0;
 
-    for line in content.lines() {
+    // The lines as `str::lines` gives them, each with its place.
+    for whole in content.split_inclusive('\n') {
+        let line_start = start;
+        start += whole.len();
+        let line = match whole.strip_suffix('\n') {
+            Some(line) => line.strip_suffix('\r').unwrap_or(line),
+            None => whole,
+        };
         if line.starts_with("```") {
             in_fence = !in_fence;
             if !in_fence {
@@ -457,7 +514,7 @@ pub(crate) fn transform_outside_fences(content: &str, mut f: impl FnMut(&str) ->
             result.push_str(line);
             result.push('\n');
         } else {
-            result.push_str(&f(line));
+            result.push_str(&f(line_start, line));
             result.push('\n');
         }
     }
@@ -490,10 +547,23 @@ fn inject_block_anchors(content: &str) -> String {
 }
 
 /// Convert `![[image.png]]`, `![[image.png|300]]`, `![[image.png|300x200]]`,
-/// and `![[image.png|caption]]` embeds to HTML `<img>` tags.
+/// and `![[image.png|caption]]` embeds to Markdown images.
 ///
-/// A numeric pipe value is a width or `widthxheight`; any other value is the
-/// image's alt text, which the site renders as a caption.
+/// A Markdown image is text of its line like any other, so the line that
+/// follows it is still read as Markdown. An `<img>` tag alone on its line
+/// starts a block of HTML instead, which takes the next line with it: there
+/// a code span is no code any more and what it holds goes out as markup.
+///
+/// A numeric pipe value is a width or `widthxheight`. It stands at the end of
+/// the image's text behind a bar (`![\|300x200](…)`), where Obsidian reads
+/// the size of a Markdown image, and the site's renderer reads it there
+/// (`site/src/lib/image-size-syntax.ts`). Any other value is the image's alt
+/// text, which the site renders as a caption. The text is written so that
+/// Markdown reads it back letter for letter (`markdown_text`): a caption is
+/// not Markdown of the note, and the bar splits no table cell.
+///
+/// What follows a `#` after the file name (`![[image.png#invert]]`) stays
+/// behind the image's address as its fragment. The file is the same.
 ///
 /// The embed is reduced to its final file-name component for both the copy
 /// destination and the URL, so `![[../../x.png]]` can never point outside
@@ -505,34 +575,23 @@ fn convert_image_embeds(content: &str, url: &str, mask: &CodeMask) -> (String, V
     let result = transform_outside_fences(content, |line| {
         IMAGE_EMBED_RE
             .replace_all(line, |caps: &regex::Captures| {
-                // The file name and the caption go into attributes.
-                let target = mask.restore(&caps[1]);
+                // The file name and the caption are taken as written.
+                let target = mask.restore(&caps["file"]);
                 let Some(filename) = Path::new(&target).file_name().and_then(|n| n.to_str()) else {
                     return caps[0].to_string();
                 };
                 images.push(filename.to_string());
-                let src = format!("{url}/{}", html_escape(filename));
-                let suffix = caps.get(3).map(|m| mask.restore(m.as_str()));
-                let suffix = suffix.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                let tail = caps.name("tail").map(|m| mask.restore(m.as_str()));
+                let bar = caps.name("bar").map(|m| mask.restore(m.as_str()));
+                let bar = bar.as_deref().map(str::trim).filter(|s| !s.is_empty());
 
-                match suffix {
-                    Some(value) => match IMAGE_SIZE_RE.captures(value) {
-                        Some(size) => {
-                            let width = &size[1];
-                            match size.get(2) {
-                                Some(height) => format!(
-                                    r#"<img src="{src}" alt="" width="{width}" height="{}" />"#,
-                                    height.as_str()
-                                ),
-                                None => {
-                                    format!(r#"<img src="{src}" alt="" width="{width}" />"#)
-                                }
-                            }
-                        }
-                        None => format!(r#"<img src="{src}" alt="{}" />"#, html_escape(value)),
-                    },
-                    None => format!(r#"<img src="{src}" alt="" />"#),
-                }
+                let text = match bar {
+                    Some(size) if IMAGE_SIZE_RE.is_match(size) => format!(r"\|{size}"),
+                    Some(caption) => markdown_text(caption),
+                    None => String::new(),
+                };
+                let address = image_address(url, filename, tail.as_deref());
+                format!("![{text}]({address})")
             })
             .to_string()
     });
@@ -541,13 +600,57 @@ fn convert_image_embeds(content: &str, url: &str, mask: &CodeMask) -> (String, V
     (result, images)
 }
 
+/// `text` written so that Markdown reads it back letter for letter: every
+/// ASCII punctuation character gets a backslash, which Markdown takes off
+/// again and which keeps the character from starting anything.
+fn markdown_text(text: &str) -> String {
+    let mut written = String::with_capacity(text.len() + 8);
+    for ch in text.chars() {
+        if ch.is_ascii_punctuation() {
+            written.push('\\');
+        }
+        written.push(ch);
+    }
+    written
+}
+
+/// The address of the image file `filename` under `url`, as the destination
+/// of a Markdown image, with the `tail` of the embed (`#invert`) as its
+/// fragment.
+fn image_address(url: &str, filename: &str, tail: Option<&str>) -> String {
+    let mut address = format!("{url}/{}", percent_encoded(filename));
+    let fragment = tail.map(|tail| tail.trim_start_matches('#').trim());
+    if let Some(fragment) = fragment.filter(|fragment| !fragment.is_empty()) {
+        address.push('#');
+        address.push_str(&percent_encoded(fragment));
+    }
+    address
+}
+
+/// `text` with every ASCII character percent-encoded that is not a letter, a
+/// digit or one of `-._~`. Nothing in the result ends a Markdown link
+/// destination, starts an escape or a character reference in it, or means
+/// anything to a URL but a part of a path. Other characters stay as they are.
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for ch in text.chars() {
+        if !ch.is_ascii() || ch.is_ascii_alphanumeric() || matches!(ch, '-' | '.' | '_' | '~') {
+            encoded.push(ch);
+        } else {
+            encoded.push_str(&format!("%{:02X}", u32::from(ch)));
+        }
+    }
+    encoded
+}
+
 /// Rewrite local Markdown image sources (`![alt](file.png)`) to the note's
 /// asset namespace (`url`) and report the filenames so the caller copies them
 /// from the vault's attachment folder. External and root-relative sources are
-/// left alone.
+/// left alone, the images that `convert_image_embeds` wrote among them.
 ///
-/// Runs after transclusion resolution so images inside transcluded notes are
-/// rewritten too.
+/// Runs over each text as it is read (`Embeds::resolve`), the text that an
+/// embed brings included, so the images of an embedded note are rewritten too
+/// and each file is known by the note it is written in.
 fn convert_markdown_images(content: &str, url: &str, mask: &CodeMask) -> (String, Vec<String>) {
     let mut images = Vec::new();
     let result = transform_outside_fences(content, |line| {
@@ -593,80 +696,472 @@ fn markdown_asset_url(url: &str, filename: &str) -> String {
     format!("{url}/{encoded}")
 }
 
-/// Replace `![[Note Name]]`, `![[Note Name#^block-id]]`, or `![[Note Name#Heading]]`
-/// with the referenced content.
+/// How many notes deep embeds are followed. The text that the published
+/// note embeds is one deep, what that text embeds is two deep, and so on.
+/// An embed written in text that is this deep is left as a link.
 ///
-/// - Full-note transclusions inline the entire body.
-/// - Block transclusions inline the block that the `^block-id` names: the line
-///   that ends with it, or the whole block before a line that holds only it.
-/// - Heading transclusions inline everything from the heading to the next heading
-///   of the same or higher level.
-///
-/// Note: `convert_image_embeds` must run BEFORE this function in the pipeline,
-/// so image embeds (`![[file.png]]`) are already converted to `<img>` tags
-/// and won't match TRANSCLUSION_RE.
-///
-/// The text brought in has its code taken out by the same `mask` as the note
-/// that embeds it, so the later passes leave that code alone too. For a whole
-/// note and for a section the code is read from the embedded note as a whole,
-/// not from the piece brought in. A block is read on its own: it is one line,
-/// or one whole block of the embedded note's top level.
-fn resolve_transclusions(content: &str, index: &VaultIndex, mask: &mut CodeMask) -> String {
-    transform_outside_fences(content, |line| {
-        TRANSCLUSION_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                // `shown` is the match as it stands in the line; the name and
-                // the heading that are looked up are the text as written.
-                let name_shown = caps[1].trim();
-                let name = mask.restore(name_shown);
-                let name = name.as_str();
-                let target = index.resolve_name(name);
-                let block_id = caps.get(2).map(|m| m.as_str());
-                let heading_shown = caps.get(3).map(|m| m.as_str().trim());
+/// Obsidian's help names no limit. A post on its forum says that nested
+/// embeds stop being drawn at a limit ("I think it is at 5") and that such
+/// an embed then shows only the name of its file
+/// (forum.obsidian.md/t/89866). Neither was checked in the app. A limit
+/// also keeps notes that embed a lot of each other from growing a page
+/// without end.
+const EMBED_DEPTH: usize = 5;
 
-                if let Some(block_id) = block_id {
-                    // Block transclusion: inline the block that the id names
-                    if let Some(target_idx) = target
-                        && let Some(blocks) = index.block_map.get(&index.posts[target_idx].title)
-                        && let Some(text) = blocks.get(block_id)
-                    {
-                        let brought = links_from(&mask.hide(text), index, target_idx);
-                        // A table, a list or a quote stands on lines of its
-                        // own, whatever shares the line with the embed.
-                        return if brought.contains('\n') {
-                            format!("\n\n{brought}\n\n")
-                        } else {
-                            brought
-                        };
-                    }
-                    format!("{name_shown}#^{block_id}")
-                } else if let Some(heading_shown) = heading_shown {
-                    // Heading transclusion: inline content under a specific heading
-                    let heading = mask.restore(heading_shown);
-                    if let Some(target_idx) = target {
-                        let target_content = &index.posts[target_idx].raw_content;
-                        let body = hidden(mask, &strip_frontmatter(target_content));
-                        match heading_section(&body, &heading, mask) {
-                            Some(section) => links_from(&section, index, target_idx),
-                            None => {
-                                eprintln!("warning: heading '{heading}' not found in '{name}'");
-                                format!("{name_shown}#{heading_shown}")
-                            }
-                        }
-                    } else {
-                        format!("{name_shown}#{heading_shown}")
-                    }
-                } else if let Some(target_idx) = target {
-                    // Full-note transclusion
-                    let target_content = &index.posts[target_idx].raw_content;
-                    let body = hidden(mask, &strip_frontmatter(target_content));
-                    links_from(&body, index, target_idx)
-                } else {
-                    name_shown.to_string()
-                }
+/// The part of a note that an embed names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    Whole,
+    /// A heading and what stands under it. A heading is found without
+    /// regard to the case of ASCII letters, so the name is kept in lower
+    /// case.
+    Section(String),
+    Block(String),
+}
+
+/// One embed of a note on a line: `![[Note]]`, `![[Note#Heading]]` or
+/// `![[Note#^block-id]]`, or one of the last two without the name of a
+/// note, for a part of the note it is written in.
+struct NoteEmbed<'l> {
+    /// Where it stands in its line.
+    range: std::ops::Range<usize>,
+    /// The name of the note as it stands in the line. `None` names the note
+    /// the embed is written in.
+    name: Option<&'l str>,
+    block: Option<&'l str>,
+    heading: Option<&'l str>,
+}
+
+/// The embeds of notes on `line`, in the order they stand in.
+///
+/// An embed with a name is what the catalog's check reads
+/// (`TRANSCLUSION_RE`), match for match. An embed without a name counts
+/// only where it shares no character with one of those.
+fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
+    let mut embeds: Vec<NoteEmbed<'_>> = TRANSCLUSION_RE
+        .captures_iter(line)
+        .filter_map(|caps| {
+            Some(NoteEmbed {
+                range: caps.get(0)?.range(),
+                name: Some(caps.get(1)?.as_str().trim()),
+                block: caps.get(2).map(|id| id.as_str()),
+                heading: caps.get(3).map(|heading| heading.as_str().trim()),
             })
-            .to_string()
-    })
+        })
+        .collect();
+    let named = embeds.len();
+    for caps in OWN_EMBED_RE.captures_iter(line) {
+        let Some(range) = caps.get(0).map(|whole| whole.range()) else {
+            continue;
+        };
+        let apart = embeds[..named]
+            .iter()
+            .all(|embed| embed.range.end <= range.start || range.end <= embed.range.start);
+        if apart {
+            embeds.push(NoteEmbed {
+                range,
+                name: None,
+                block: caps.get(1).map(|id| id.as_str()),
+                heading: caps.get(2).map(|heading| heading.as_str().trim()),
+            });
+        }
+    }
+    embeds.sort_by_key(|embed| embed.range.start);
+    embeds
+}
+
+/// What stands in the place of an embed.
+enum Named {
+    /// The text that the embed names, read like the text of a note.
+    Text(String),
+    /// Words for an embed that brings no text, as they are written into
+    /// the line: the name of a note that does not exist, or a link.
+    Words(String),
+}
+
+/// The embeds of one note that is being published.
+///
+/// The text that an embed brings is read like the text of a note
+/// (`resolve`): its image embeds become images, and its own embeds bring
+/// their text in turn. Two things end that:
+///
+/// - a part of a note that is still being read is not read again. Two notes
+///   that embed each other, or a note that embeds itself, would never end;
+///   the embed is left as a link to the note and a warning names it;
+/// - text that is `EMBED_DEPTH` notes deep has its embeds left as links, with
+///   a warning.
+///
+/// Only posts are brought. The catalog stops a run whose notes embed a site
+/// page or the retired homepage note (PUB004–PUB006, PUB009), reading each
+/// note as a whole. What an embed brings is a part of a note read on its
+/// own, which can show an embed where the whole note shows code. So the
+/// rule holds here too, whatever the catalog saw: an embed of a note that
+/// is no post is left as a link, and the text of the retired note is never
+/// published through an embed.
+struct Embeds<'a> {
+    index: &'a VaultIndex,
+    kinds: Option<&'a [EntryKind]>,
+    /// URL prefix of the note's images.
+    url: &'a str,
+    /// The notes whose text is being read, each with the part of it that is
+    /// read: the published note first, then what it embeds, then what that
+    /// embeds.
+    reading: Vec<(usize, Part)>,
+    /// The image files that the text read so far names, each with the note
+    /// it is written in.
+    images: Vec<ShownImage>,
+}
+
+impl Embeds<'_> {
+    /// `content` with its image embeds written as Markdown images, its
+    /// Markdown images pointed at the note's assets, and each embed of a
+    /// note replaced by the text it names. `content` is text of the note
+    /// that is read last (`reading`), its code taken out by `mask`.
+    ///
+    /// - A whole note brings its body.
+    /// - `#^block-id` brings the block that the id names: the line that ends
+    ///   with it, or the whole block before a line that holds only it.
+    /// - `#Heading` brings everything from the heading to the next heading
+    ///   of the same or a higher level.
+    ///
+    /// The text brought in has its code taken out by the same `mask`, so the
+    /// later passes leave that code alone too. For a whole note and for a
+    /// section the code is read from the embedded note as a whole, not from
+    /// the piece brought in. A block is read on its own: it is one line, or
+    /// one whole block of the embedded note's top level.
+    ///
+    /// Where the text stands: a block of one line stands in its sentence,
+    /// in the place of its embed. Any other text stands on lines of its
+    /// own, apart from the words around the embed, and every one of its
+    /// lines stands in the quote, the callout, the list item or the footnote
+    /// that the embed stands in (`layout.rs`, `stand_apart`). A table cell
+    /// and a heading hold one line: an embed of more is left as a link there,
+    /// with a warning.
+    fn resolve(&mut self, content: &str, mask: &mut CodeMask) -> String {
+        // Image embeds first: the pattern for an embed of a note matches
+        // them too. Markdown images with them, while the note is known that
+        // the text is of: the file of an image lies beside that note.
+        let (content, embedded) = convert_image_embeds(content, self.url, mask);
+        let (content, linked) = convert_markdown_images(&content, self.url, mask);
+        if let Some(&(written_in, _)) = self.reading.last() {
+            let names = embedded.into_iter().chain(linked);
+            self.images
+                .extend(names.map(|name| ShownImage { name, written_in }));
+        }
+        if !content.contains("![[") {
+            return content;
+        }
+        // Read only when an embed needs to know where it stands.
+        let layout: OnceCell<Layout> = OnceCell::new();
+        transform_lines_outside_fences(&content, |start, line| {
+            let embeds = note_embeds(line);
+            if embeds.is_empty() {
+                return line.to_string();
+            }
+            let mut written = String::with_capacity(line.len());
+            let mut at = 0;
+            for embed in embeds {
+                written.push_str(&line[at..embed.range.start]);
+                at = embed.range.end;
+                let shown = &line[embed.range.clone()];
+                let images_before = self.images.len();
+                let text = match self.named_by(&embed, shown, mask) {
+                    Named::Text(text) => text,
+                    Named::Words(words) => {
+                        written.push_str(&words);
+                        continue;
+                    }
+                };
+                let text = without_blank_ends(&text);
+                let one_line = !text.contains('\n');
+                if text.is_empty() || (one_line && embed.block.is_some()) {
+                    written.push_str(text);
+                    continue;
+                }
+                let mut spot = layout
+                    .get_or_init(|| Layout::of(&content))
+                    .spot(start + embed.range.start);
+                if (spot.behind_a_box && !starts_with_a_paragraph(text))
+                    || (spot.behind_a_label && starts_with_indented_code(text))
+                {
+                    // A block cannot start on the line of a task's box, nor
+                    // indented code on the line of a footnote's label. The
+                    // text starts below it.
+                    spot.opens_its_block = false;
+                }
+                if !spot.one_line {
+                    // What follows starts a line of its own, so the spaces
+                    // in front of it mean nothing there. Four of them would
+                    // make it code.
+                    let rest = line[at..].trim_start_matches([' ', '\t']);
+                    at = line.len() - rest.len();
+                    let text = behind_a_bullet(&written, text, &spot);
+                    stand_apart(&mut written, &text, &spot, rest.is_empty());
+                } else if one_line {
+                    written.push_str(text);
+                } else {
+                    eprintln!(
+                        "warning: {} in '{}' brings more than one line into a table cell or a heading; left as a link",
+                        mask.restore(shown),
+                        self.published_title(),
+                    );
+                    // The images of a text that is not shown are not copied.
+                    self.images.truncate(images_before);
+                    written.push_str(as_link(shown));
+                }
+            }
+            written.push_str(&line[at..]);
+            written
+        })
+    }
+
+    /// What the embed `embed`, written as `shown` in its line, names.
+    fn named_by(&mut self, embed: &NoteEmbed<'_>, shown: &str, mask: &mut CodeMask) -> Named {
+        let index = self.index;
+        let link = || Named::Words(as_link(shown).to_string());
+
+        // The name and the heading that are looked up are the text as
+        // written. Words that stay in the line stay as they stand in it.
+        let target = match embed.name {
+            Some(name) => index.resolve_name(&mask.restore(name)),
+            None => self.reading.last().map(|(note, _)| *note),
+        };
+        let heading = embed.heading.map(|heading| mask.restore(heading));
+        let Some(target) = target else {
+            let name = embed.name.unwrap_or("");
+            return Named::Words(match (embed.block, embed.heading) {
+                (Some(id), _) => format!("{name}#^{id}"),
+                (None, Some(heading)) => format!("{name}#{heading}"),
+                (None, None) => name.to_string(),
+            });
+        };
+        let part = match (embed.block, &heading) {
+            (Some(id), _) => Part::Block(id.to_string()),
+            (None, Some(heading)) => Part::Section(heading.to_ascii_lowercase()),
+            (None, None) => Part::Whole,
+        };
+
+        // An embed without a name brings text of the note that is being
+        // read, which is the published note or a post.
+        let kind = self.kinds.map_or(EntryKind::Post, |kinds| kinds[target]);
+        if embed.name.is_some() && kind != EntryKind::Post {
+            eprintln!(
+                "warning: {} in '{}' names a note that is no post; left as a link",
+                mask.restore(shown),
+                self.published_title(),
+            );
+            return link();
+        }
+        if self.reading.contains(&(target, part.clone())) {
+            eprintln!(
+                "warning: {} in '{}' embeds text that it stands in; left as a link",
+                mask.restore(shown),
+                self.published_title(),
+            );
+            return link();
+        }
+        if self.reading.len() > EMBED_DEPTH {
+            eprintln!(
+                "warning: {} in '{}' is more than {EMBED_DEPTH} embeds deep; left as a link",
+                mask.restore(shown),
+                self.published_title(),
+            );
+            return link();
+        }
+
+        let title = &index.posts[target].title;
+        let text = match &part {
+            Part::Block(id) => index
+                .block_map
+                .get(title)
+                .and_then(|blocks| blocks.get(id))
+                .map(|text| mask.hide(text)),
+            Part::Section(_) => {
+                let heading = heading.as_deref().unwrap_or("");
+                let body = hidden(mask, &visible_body(&index.posts[target].raw_content));
+                let section = heading_section(&body, heading, mask);
+                // Without a name a link to the heading stays, and the pass
+                // for links says that the heading is not there.
+                if section.is_none() && embed.name.is_some() {
+                    eprintln!("warning: heading '{heading}' not found in '{title}'");
+                }
+                section
+            }
+            Part::Whole => Some(hidden(
+                mask,
+                &visible_body(&index.posts[target].raw_content),
+            )),
+        };
+        let Some(text) = text else {
+            // The part is not there. With a name the words stay as before;
+            // without one a link to the place stays.
+            return match (embed.name, embed.block, embed.heading) {
+                (None, _, _) => link(),
+                (Some(name), Some(id), _) => Named::Words(format!("{name}#^{id}")),
+                (Some(name), None, Some(heading)) => Named::Words(format!("{name}#{heading}")),
+                (Some(name), None, None) => Named::Words(name.to_string()),
+            };
+        };
+
+        let text = links_from(&text, index, target);
+        self.reading.push((target, part));
+        let text = self.resolve(&text, mask);
+        self.reading.pop();
+        Named::Text(text)
+    }
+
+    /// The title of the note that is being published, for a warning.
+    fn published_title(&self) -> &str {
+        self.reading
+            .first()
+            .map_or("", |(note, _)| self.index.posts[*note].title.as_str())
+    }
+}
+
+/// The embed `shown` as a link to what it names: the same words without the
+/// `!` in front. The pass for links writes the link.
+fn as_link(shown: &str) -> &str {
+    shown.strip_prefix('!').unwrap_or(shown)
+}
+
+/// `text` as it is written where its first line stands behind what `written`
+/// holds of the line so far.
+///
+/// A rule right behind a bullet of its own character is read with the bullet
+/// as one rule: `- ---` is a rule and no list, and what the item was to hold
+/// stands outside. Written with `_`, which is no bullet, it is the same rule
+/// inside the item.
+fn behind_a_bullet<'a>(written: &str, text: &'a str, spot: &Spot) -> Cow<'a, str> {
+    // Where the embed opens its block, a `-` or a `*` right in front of it
+    // is the bullet of the list item that it opens.
+    let follows_a_bullet = spot.opens_its_block && written.trim_end().ends_with(['-', '*']);
+    if !follows_a_bullet || !starts_with_a_rule(text) {
+        return Cow::Borrowed(text);
+    }
+    let rule = text.find('\n').unwrap_or(text.len());
+    Cow::Owned(format!("___{}", &text[rule..]))
+}
+
+/// `text` without the blank lines at its start and at its end, and without
+/// the line end after its last line.
+fn without_blank_ends(text: &str) -> &str {
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        if !line.trim().is_empty() {
+            break;
+        }
+        start += line.len();
+    }
+    text[start..].trim_end()
+}
+
+/// Write `text`, which an embed brought, behind `written`, its line up to
+/// the embed, so that it stands on lines of its own and in the blocks
+/// around `spot`.
+///
+/// - Every line after the first starts with `spot.lead`: the `>` of the
+///   quotes and the indentation of the list items around the embed. A line
+///   that holds nothing gets the marks alone.
+/// - A blank line stands between the words before the embed and the text,
+///   unless the embed is the first thing in its paragraph. Without it the
+///   first line of the text would go on the sentence before it. The words
+///   end their paragraph there, so the spaces behind them are dropped. A
+///   line that holds nothing before the embed becomes that blank line.
+/// - A blank line stands after the text. Without it the line below could
+///   become part of the text's last block: of its last quote, or of HTML
+///   that ends only at a blank line.
+///
+/// `nothing_follows` says that the rest of the embed's line is empty.
+/// Otherwise that rest starts a line of its own, and the caller writes it
+/// without the spaces in front of it.
+///
+/// Where the embed is the first thing in its paragraph, the first line of
+/// the text goes on the embed's line, behind a list marker for one. Up to
+/// three spaces in front of that line mean nothing to the text itself, but
+/// behind a list marker they would move the item's text to the right and
+/// leave the lines after it short of it. They are dropped.
+///
+/// Inside a block, the tabs in front of a line are written as spaces
+/// (`leading_tabs_as_spaces`).
+fn stand_apart(written: &mut String, text: &str, spot: &Spot, nothing_follows: bool) {
+    let lead = spot.lead.as_str();
+    let blank = lead.trim_end();
+    if !spot.opens_its_block {
+        let only_its_start = written.chars().all(|ch| matches!(ch, ' ' | '\t' | '>'));
+        if only_its_start {
+            // The line holds only what starts it, and not even that where a
+            // line of a quote's paragraph leaves the `>` out. It becomes
+            // the blank line of its block: an empty line would end a quote.
+            written.clear();
+        } else {
+            // The words before the embed end their paragraph here.
+            written.truncate(written.trim_end_matches([' ', '\t']).len());
+            written.push('\n');
+        }
+        written.push_str(blank);
+        written.push('\n');
+        written.push_str(lead);
+    }
+    for (number, line) in text.lines().enumerate() {
+        let empty = line.trim().is_empty();
+        if number > 0 {
+            written.push('\n');
+            written.push_str(if empty { blank } else { lead });
+        }
+        if empty {
+            continue;
+        }
+        // At the top level a line stands at the column it was written at.
+        let line = if lead.is_empty() {
+            Cow::Borrowed(line)
+        } else {
+            leading_tabs_as_spaces(line)
+        };
+        let indent = line.len() - line.trim_start_matches(' ').len();
+        if number == 0 && spot.opens_its_block && indent < 4 {
+            written.push_str(&line[indent..]);
+        } else {
+            written.push_str(&line);
+        }
+    }
+    written.push('\n');
+    written.push_str(blank);
+    if !nothing_follows {
+        written.push('\n');
+        written.push_str(lead);
+    }
+}
+
+/// `line` with the tabs in front of its text written as the spaces they
+/// stand for.
+///
+/// A tab stands for the columns up to the next multiple of four, counted
+/// from the start of its line. Behind the marks of a quote or the
+/// indentation of a list item it would stand for another number of them: an
+/// item of a nested list would leave its list, and code that a tab makes
+/// code would be read as text. Tabs behind the first character of the text
+/// are left alone. The text of a code block is not here: `CodeMask` has
+/// taken it out, and what stands in front of its mark is the indentation of
+/// the block.
+fn leading_tabs_as_spaces(line: &str) -> Cow<'_, str> {
+    let front = line.len() - line.trim_start_matches([' ', '\t', '>']).len();
+    if !line[..front].contains('\t') {
+        return Cow::Borrowed(line);
+    }
+    let mut spaced = String::with_capacity(line.len() + 8);
+    let mut column = 0;
+    for ch in line[..front].chars() {
+        if ch == '\t' {
+            let width = 4 - column % 4;
+            spaced.extend(std::iter::repeat_n(' ', width));
+            column += width;
+        } else {
+            spaced.push(ch);
+            column += 1;
+        }
+    }
+    spaced.push_str(&line[front..]);
+    Cow::Owned(spaced)
 }
 
 /// Text of the note `from`, about to stand in another note, with the links
@@ -1000,116 +1495,6 @@ fn convert_markdown_links(
     result
 }
 
-/// Convert Obsidian callout syntax to HTML divs.
-///
-/// Input:
-/// ```text
-/// > [!note] Optional Title
-/// > Content line
-/// ```
-///
-/// Output:
-/// ```html
-/// <div class="callout callout-note">
-/// <div class="callout-title">Optional Title</div>
-/// <p>Content line</p>
-/// </div>
-/// ```
-///
-/// The title is written into an HTML block, where Markdown is not read, so
-/// code in a title shows as the text it is, backticks included.
-fn convert_callouts(content: &str, mask: &CodeMask) -> String {
-    let callout_start = &*CALLOUT_START_RE;
-    let mut result = Vec::new();
-    let mut lines = content.lines().peekable();
-
-    while let Some(line) = lines.next() {
-        if let Some(caps) = callout_start.captures(line) {
-            let callout_type = caps[1].to_lowercase();
-            let collapse_marker = caps.get(2).map(|m| m.as_str());
-            let title = mask.restore(caps[3].trim());
-            let body = collect_callout_body(&mut lines);
-
-            match collapse_marker {
-                Some("-") | Some("+") => {
-                    render_collapsible_callout(
-                        &mut result,
-                        &callout_type,
-                        &title,
-                        &body,
-                        collapse_marker.unwrap(),
-                    );
-                }
-                _ => {
-                    render_static_callout(&mut result, &callout_type, &title, &body);
-                }
-            }
-        } else {
-            result.push(line.to_string());
-        }
-    }
-
-    result.join("\n")
-}
-
-/// Collect callout body lines (lines starting with `> `) from the iterator.
-fn collect_callout_body(lines: &mut std::iter::Peekable<std::str::Lines<'_>>) -> String {
-    let mut body_lines = Vec::new();
-    while let Some(next) = lines.peek() {
-        if let Some(stripped) = next.strip_prefix("> ") {
-            body_lines.push(stripped.to_string());
-            lines.next();
-        } else if next.starts_with('>') {
-            body_lines.push(String::new());
-            lines.next();
-        } else {
-            break;
-        }
-    }
-    body_lines.join("\n")
-}
-
-/// Render a collapsible callout as `<details>/<summary>`.
-fn render_collapsible_callout(
-    result: &mut Vec<String>,
-    callout_type: &str,
-    title: &str,
-    body: &str,
-    marker: &str,
-) {
-    let open_attr = if marker == "+" { " open" } else { "" };
-    result.push(format!(
-        r#"<details class="callout callout-{callout_type}"{open_attr}>"#
-    ));
-    let summary = if !title.is_empty() {
-        html_escape(title)
-    } else {
-        callout_type.to_string()
-    };
-    result.push(format!(
-        r#"<summary class="callout-title">{summary}</summary>"#
-    ));
-    result.push(String::new());
-    result.push(body.to_string());
-    result.push(String::new());
-    result.push("</details>".to_string());
-}
-
-/// Render a static (non-collapsible) callout as `<div>`.
-fn render_static_callout(result: &mut Vec<String>, callout_type: &str, title: &str, body: &str) {
-    result.push(format!(r#"<div class="callout callout-{callout_type}">"#));
-    if !title.is_empty() {
-        result.push(format!(
-            r#"<div class="callout-title">{}</div>"#,
-            html_escape(title)
-        ));
-    }
-    result.push(String::new());
-    result.push(body.to_string());
-    result.push(String::new());
-    result.push("</div>".to_string());
-}
-
 /// Theme pair for dual-rendering diagrams (light + dark variants).
 struct ThemePair {
     light: &'static str,
@@ -1153,6 +1538,15 @@ fn render_diagram_blocks(
 
 /// Render diagram fences, with the renderer of one fence injected so the
 /// fence handling can be tested without the D2, Mermaid, and Typst binaries.
+///
+/// A fence may sit in a quote, a callout or a list item. The quote markers
+/// and the indentation in front of it are kept in front of every line of
+/// what the diagram becomes, so the diagram stays in that block.
+///
+/// What a diagram becomes is HTML, and a Markdown reader takes the lines
+/// that follow HTML, up to the next blank line, as more of that HTML. A line
+/// of text that follows a fence directly is therefore set apart by a blank
+/// line, the paragraph of its own that it was below the fence.
 fn render_diagram_blocks_with<F>(
     content: &str,
     slug: &str,
@@ -1163,31 +1557,151 @@ fn render_diagram_blocks_with<F>(
 where
     F: FnMut(&str, &str, Option<&str>, usize, &str, &AssetTarget<'_>) -> String,
 {
+    let lines: Vec<&str> = content.split('\n').collect();
+    let mut result: Vec<String> = Vec::with_capacity(lines.len());
     let mut counter = 0;
+    let mut at = 0;
 
-    FENCE_RE
-        .replace_all(content, |caps: &regex::Captures| {
-            let lang = &caps[1];
-            // caps[2] = the info string; caps[3] = diagram source. The
-            // caption goes into HTML and the source to the renderer, so both
-            // are read as written.
-            let Some(info) = parse_fence_info(&mask.restore(&caps[2])) else {
-                // An info string the preprocessor does not own: the fence stays
-                // the code block it was.
-                return caps[0].to_string();
-            };
-            let source = &mask.restore(&caps[3]);
-            counter += 1;
+    while at < lines.len() {
+        let Some(fence) = diagram_fence(&lines, at, mask) else {
+            result.push(lines[at].to_string());
+            at += 1;
+            continue;
+        };
+        counter += 1;
 
-            let rendered = render(lang, source, info.format.as_deref(), counter, slug, assets);
-            match info.caption {
-                Some(caption) if !is_render_fallback(&rendered) => {
-                    figure_with_caption(&rendered, &caption)
-                }
-                _ => rendered,
+        let rendered = render(
+            fence.lang,
+            &fence.source,
+            fence.info.format.as_deref(),
+            counter,
+            slug,
+            assets,
+        );
+        let rendered = match fence.info.caption {
+            Some(caption) if !is_render_fallback(&rendered) => {
+                figure_with_caption(&rendered, &caption)
             }
-        })
-        .to_string()
+            _ => rendered,
+        };
+        for line in rendered.split('\n') {
+            result.push(format!("{}{line}", fence.prefix).trim_end().to_string());
+        }
+        at = fence.last + 1;
+        if lines
+            .get(at)
+            .is_some_and(|next| goes_on_in_the_same_block(next, fence.prefix))
+        {
+            result.push(fence.prefix.trim_end().to_string());
+        }
+    }
+
+    result.join("\n")
+}
+
+/// One diagram fence found in the lines of a note.
+struct DiagramFence<'a> {
+    /// The quote markers and the indentation in front of the opening fence.
+    prefix: &'a str,
+    lang: &'a str,
+    info: FenceInfo,
+    /// The diagram's source as written, one `\n` after every line.
+    source: String,
+    /// The line that holds the closing fence.
+    last: usize,
+}
+
+/// The diagram fence that opens on line `at`, if one does and it is closed.
+///
+/// `lines` are the lines of a note whose code `mask` has taken out. The
+/// lines of a code block stand there as marks, each behind the quote markers
+/// and the indentation of its block, and only the fence lines are left to
+/// read. So the lines of this fence are the marks that follow it, and a line
+/// of plain text ends the search: the fence was not closed in its block. At
+/// the top of a note any line counts, as it did when this pass looked for
+/// the next line of backticks: a fence between the lines of an HTML block is
+/// no code block to the parser, and its lines carry no marks.
+fn diagram_fence<'a>(lines: &[&'a str], at: usize, mask: &CodeMask) -> Option<DiagramFence<'a>> {
+    let caps = DIAGRAM_FENCE_RE.captures(lines[at])?;
+    let prefix = caps.get(1)?.as_str();
+    let lang = caps.get(2)?.as_str();
+    // The caption goes into HTML and the source to the renderer, so both are
+    // read as written. An info string the preprocessor does not own leaves
+    // the fence the code block it was.
+    let info = parse_fence_info(&mask.restore(caps.get(3)?.as_str()))?;
+
+    let depth = quote_depth(prefix);
+    let mut source = String::new();
+    for (offset, line) in lines[at + 1..].iter().enumerate() {
+        if closes_a_fence(line, depth) {
+            return Some(DiagramFence {
+                prefix,
+                lang,
+                info,
+                source,
+                last: at + 1 + offset,
+            });
+        }
+        let code = match line.find(crate::code::MASK_OPEN) {
+            _ if prefix.is_empty() => line,
+            Some(mark) if is_a_line_of_code(line, mark, depth) => line[mark..].trim_end(),
+            None if is_blank_in_a_quote(line, depth) => "",
+            _ => return None,
+        };
+        source.push_str(&mask.restore(code));
+        source.push('\n');
+    }
+    None
+}
+
+/// How many quote markers stand at the start of `line`.
+fn quote_depth(line: &str) -> usize {
+    line.chars()
+        .take_while(|c| matches!(c, ' ' | '\t' | '>'))
+        .filter(|c| *c == '>')
+        .count()
+}
+
+/// A closing fence of a block opened `depth` quotes deep: backticks and
+/// nothing else, as deep in quotes as the opening fence.
+fn closes_a_fence(line: &str, depth: usize) -> bool {
+    let fence = line.trim_start_matches([' ', '\t', '>']).trim_end();
+    fence.len() >= 3 && fence.bytes().all(|b| b == b'`') && quote_depth(line) == depth
+}
+
+/// A line of a code block `depth` quotes deep, in a text whose code has been
+/// taken out: one mark, behind nothing but the quote markers and the
+/// indentation of the block. A line of a paragraph may hold a mark too, for
+/// a code span, but there the mark stands among words.
+fn is_a_line_of_code(line: &str, mark: usize, depth: usize) -> bool {
+    let (front, code) = line.split_at(mark);
+    let code = code.trim_end();
+    front.chars().all(|c| matches!(c, ' ' | '\t' | '>'))
+        && quote_depth(front) == depth
+        && code.ends_with(crate::code::MASK_CLOSE)
+        && code.matches(crate::code::MASK_OPEN).count() == 1
+}
+
+/// An empty line of code in a block `depth` quotes deep: nothing but the
+/// quote markers. A line without them ends a quote, and its code with it.
+fn is_blank_in_a_quote(line: &str, depth: usize) -> bool {
+    line.trim_start_matches([' ', '\t', '>'])
+        .trim_end()
+        .is_empty()
+        && quote_depth(line) == depth
+}
+
+/// Whether `next`, the line below a closing fence, is text of the block the
+/// fence sits in: as deep in quotes, and behind the same indentation when
+/// the block is a list item. A line that leaves the block, the next list
+/// item for one, needs no blank line and gets none, which would loosen the
+/// list.
+fn goes_on_in_the_same_block(next: &str, prefix: &str) -> bool {
+    let text = next.trim_start_matches([' ', '\t', '>']);
+    if text.trim_end().is_empty() || quote_depth(next) != quote_depth(prefix) {
+        return false;
+    }
+    quote_depth(prefix) > 0 || next.starts_with(prefix)
 }
 
 /// Render one diagram fence: the language, its source, the optional format
@@ -1529,27 +2043,29 @@ mod tests {
 
     // A pass may match text that holds code: a caption, an alias, a title.
     // What it writes into a tag is that text as written, escaped, never the
-    // mark, so the code cannot come back as markup.
+    // mark, so the code cannot come back as markup. An image is written as
+    // Markdown: there its text gets a backslash before every punctuation
+    // mark and its address a percent sign, so neither starts anything.
 
     #[test]
-    fn test_code_in_an_image_caption_is_escaped_into_the_alt_text() {
+    fn test_code_in_an_image_caption_is_written_as_text_of_the_image() {
         let (mask, mark) = hidden_code();
         let (content, _) =
             convert_image_embeds(&format!("![[a.png|{mark}]]"), POST_ASSET_URL, &mask);
         assert_eq!(
             mask.restore(&content),
-            format!(r#"<img src="/assets/a.png" alt="{CODE_AS_TEXT}" />"#)
+            r#"![\`\"\>\<script\>\`](/assets/a.png)"#
         );
     }
 
     #[test]
-    fn test_code_in_an_image_name_is_escaped_into_the_source() {
+    fn test_code_in_an_image_name_is_written_into_the_address_with_percent_signs() {
         let (mask, mark) = hidden_code();
         let (content, images) =
             convert_image_embeds(&format!("![[a{mark}.png]]"), POST_ASSET_URL, &mask);
         assert_eq!(
             mask.restore(&content),
-            format!(r#"<img src="/assets/a{CODE_AS_TEXT}.png" alt="" />"#)
+            "![](/assets/a%60%22%3E%3Cscript%3E%60.png)"
         );
         assert_eq!(images, ["a`\"><script>`.png"]);
     }
@@ -1850,6 +2366,184 @@ mod tests {
         assert_eq!(links_from(titled, &index, 0), titled);
     }
 
+    /// `(name, block, heading)` of each embed of a note on `line`.
+    fn embeds_on(line: &str) -> Vec<(Option<&str>, Option<&str>, Option<&str>)> {
+        note_embeds(line)
+            .into_iter()
+            .map(|embed| (embed.name, embed.block, embed.heading))
+            .collect()
+    }
+
+    #[test]
+    fn test_the_embeds_of_notes_on_a_line() {
+        assert_eq!(
+            embeds_on("앞 ![[Note]] 과 ![[ Note #Heading ]] 과 ![[Note#^b-1]] 뒤"),
+            [
+                (Some("Note"), None, None),
+                (Some("Note"), None, Some("Heading")),
+                (Some("Note"), Some("b-1"), None),
+            ]
+        );
+        // Without a name: a part of the note the embed is written in.
+        assert_eq!(
+            embeds_on("![[#^b-1]] 과 ![[Note]] 과 ![[#제목 하나]]"),
+            [
+                (None, Some("b-1"), None),
+                (Some("Note"), None, None),
+                (None, None, Some("제목 하나")),
+            ]
+        );
+        // Not embeds: a link, an embed without a name and without a part.
+        assert!(embeds_on("[[Note]] 과 [[#제목]] 과 ![[]] 과 ![[#]]").is_empty());
+        // Each embed says where it stands.
+        let line = "한글 ![[Note]]";
+        let embeds = note_embeds(line);
+        assert_eq!(&line[embeds[0].range.clone()], "![[Note]]");
+    }
+
+    /// Where the pattern without a name and the pattern with one share
+    /// characters, the embed with a name is the one that counts: it is the
+    /// one the catalog's check saw.
+    #[test]
+    fn test_an_embed_with_a_name_stands_where_the_two_patterns_meet() {
+        assert_eq!(
+            embeds_on("![[#제목 ![[Note]]"),
+            [(Some("Note"), None, None)]
+        );
+    }
+
+    #[test]
+    fn test_blank_lines_at_the_ends_of_a_text_are_dropped() {
+        assert_eq!(without_blank_ends("\n\n글\n\n둘째\n\n"), "글\n\n둘째");
+        assert_eq!(without_blank_ends("\r\n  \r\n글\r\n"), "글");
+        // The first line keeps what stands in front of it.
+        assert_eq!(without_blank_ends("\n    code\n"), "    code");
+        assert_eq!(without_blank_ends(" \n\t\n"), "");
+        assert_eq!(without_blank_ends(""), "");
+    }
+
+    /// `text` put behind `written` at a place with the given lead.
+    fn apart(written: &str, text: &str, lead: &str, opens: bool, nothing_follows: bool) -> String {
+        let spot = Spot {
+            lead: lead.to_string(),
+            one_line: false,
+            opens_its_block: opens,
+            behind_a_box: false,
+            behind_a_label: false,
+        };
+        let mut written = written.to_string();
+        stand_apart(&mut written, text, &spot, nothing_follows);
+        written
+    }
+
+    #[test]
+    fn test_text_that_an_embed_brings_stands_on_lines_of_its_own() {
+        let text = "하나\n\n둘";
+        // At the top level, between words.
+        assert_eq!(apart("앞 ", text, "", false, false), "앞\n\n하나\n\n둘\n\n");
+        // The first thing in its paragraph, and the last on its line.
+        assert_eq!(apart("", text, "", true, true), "하나\n\n둘\n");
+        // In a quote: every line starts with the mark, a line that holds
+        // nothing with the mark alone.
+        assert_eq!(
+            apart("> 앞 ", text, "> ", false, false),
+            "> 앞\n>\n> 하나\n>\n> 둘\n>\n> "
+        );
+        // In a list item inside a quote.
+        assert_eq!(
+            apart("> - ", text, ">   ", true, true),
+            "> - 하나\n>\n>   둘\n>"
+        );
+        // A line that holds only what starts it becomes the blank line.
+        assert_eq!(
+            apart("> ", text, "> ", false, true),
+            ">\n> 하나\n>\n> 둘\n>"
+        );
+        assert_eq!(apart("", text, "", false, true), "\n하나\n\n둘\n");
+        assert_eq!(apart("  ", text, "  ", false, true), "\n  하나\n\n  둘\n");
+        // A line of a quote's paragraph that leaves the `>` out: an empty
+        // line there would end the quote.
+        assert_eq!(apart("", text, "> ", false, true), ">\n> 하나\n>\n> 둘\n>");
+    }
+
+    /// Behind a list marker, spaces in front of the first line would move
+    /// the item's text to the right of the lines that follow.
+    #[test]
+    fn test_the_first_line_behind_a_marker_loses_its_spaces() {
+        assert_eq!(
+            apart("- ", "  하나\n둘", "  ", true, true),
+            "- 하나\n  둘\n"
+        );
+        // Four spaces are code, which stays code behind the marker.
+        assert_eq!(
+            apart("- ", "    code\n\n글", "  ", true, true),
+            "-     code\n\n  글\n"
+        );
+        // Not the first thing in its paragraph: the line stands as it is.
+        assert_eq!(
+            apart("- 앞 ", "  하나\n둘", "  ", false, true),
+            "- 앞\n\n    하나\n  둘\n"
+        );
+    }
+
+    /// Behind a lead a tab would stand for other columns than in its own
+    /// note.
+    #[test]
+    fn test_tabs_in_front_of_a_brought_line_are_written_as_spaces() {
+        assert_eq!(leading_tabs_as_spaces("\t- 안"), "    - 안");
+        assert_eq!(leading_tabs_as_spaces("  \t- 안"), "    - 안");
+        assert_eq!(leading_tabs_as_spaces("\t\t안"), "        안");
+        assert_eq!(leading_tabs_as_spaces("> \t안"), ">   안");
+        // A tab behind the first character of the text is text.
+        assert_eq!(leading_tabs_as_spaces("안\t쪽"), "안\t쪽");
+        assert_eq!(leading_tabs_as_spaces("    안"), "    안");
+        assert_eq!(leading_tabs_as_spaces(""), "");
+
+        assert_eq!(
+            apart("1. ", "- 하나\n\t- 안쪽", "   ", true, true),
+            "1. - 하나\n       - 안쪽\n"
+        );
+        // A tab in front of the first line: four columns, which is code.
+        assert_eq!(
+            apart("- ", "\tcode\n글", "  ", true, true),
+            "-     code\n  글\n"
+        );
+        // At the top level the lines stand as they are written.
+        assert_eq!(
+            apart("", "- 하나\n\t- 안쪽", "", true, true),
+            "- 하나\n\t- 안쪽\n"
+        );
+    }
+
+    #[test]
+    fn test_a_pass_that_asks_for_it_gets_the_place_of_each_line() {
+        for content in [
+            "하나\n둘 셋\n\n넷",
+            "하나\r\n둘\r\n",
+            "앞\n```js\ncode\n```\n뒤\n",
+            "한 줄",
+            "",
+        ] {
+            let mut seen = Vec::new();
+            let with_places = transform_lines_outside_fences(content, |start, line| {
+                seen.push((start, line.to_string()));
+                line.to_uppercase()
+            });
+            for (start, line) in &seen {
+                assert_eq!(&content[*start..*start + line.len()], line, "{content:?}");
+            }
+            // The same lines, and the same result, as the pass without places.
+            let mut lines = Vec::new();
+            let without = transform_outside_fences(content, |line| {
+                lines.push(line.to_string());
+                line.to_uppercase()
+            });
+            assert_eq!(with_places, without, "{content:?}");
+            let seen: Vec<String> = seen.into_iter().map(|(_, line)| line).collect();
+            assert_eq!(seen, lines, "{content:?}");
+        }
+    }
+
     #[test]
     fn test_code_in_a_highlight_comes_back_as_code() {
         let (mask, mark) = hidden_code();
@@ -1862,28 +2556,22 @@ mod tests {
         );
     }
 
+    /// An index of one post, `Target`, whose note is `raw`.
+    fn index_of(raw: &str) -> VaultIndex {
+        let mut index = index_with_target();
+        index.posts[0].raw_content = raw.to_string();
+        index
+    }
+
     #[test]
-    fn test_code_in_a_callout_title_is_escaped_into_the_title() {
-        let (mask, mark) = hidden_code();
-        for (opener, title_tag) in [
-            ("> [!note]", "div"),
-            ("> [!note]-", "summary"),
-            ("> [!note]+", "summary"),
-        ] {
-            let content = convert_callouts(&format!("{opener} see {mark}\n> body {mark}"), &mask);
-            let content = mask.restore(&content);
-            assert!(
-                content.contains(&format!(
-                    r#"<{title_tag} class="callout-title">see {CODE_AS_TEXT}</{title_tag}>"#
-                )),
-                "{opener}: {content}"
-            );
-            // The body is Markdown again, after a blank line: the code is
-            // back where the note had it.
-            assert!(
-                content.contains("\n\nbody `\"><script>`\n\n"),
-                "{opener}: {content}"
-            );
+    fn test_a_callout_stays_the_quote_it_is_with_its_code() {
+        // No pass writes a callout into HTML. The site's renderer makes it
+        // out of the quote, and reads the code in its title and its body as
+        // the note has it.
+        for opener in ["> [!note]", "> [!note]-", "> [!note]+", "> [!my-type]"] {
+            let note = format!("{opener} see `\"><script>`\n> body `\"><script>`\n\nafter\n");
+            let (content, _) = transform_note(&index_of(&note), 0, None, &INLINE);
+            assert_eq!(content.trim_end(), note.trim_end(), "{opener}");
         }
     }
 
@@ -1930,14 +2618,138 @@ mod tests {
         );
     }
 
+    /// Runs the diagram pass over `text` the way a note goes through it, its
+    /// code taken out first. Returns what was given to the renderer and the
+    /// text that comes out, its code back. Every diagram becomes `html`.
+    fn diagrams_of(text: &str, html: &str) -> (Vec<String>, String) {
+        let mut mask = CodeMask::default();
+        let content = mask.hide(text);
+        let mut rendered = Vec::new();
+        let result = render_diagram_blocks_with(
+            &content,
+            "my-slug",
+            &INLINE,
+            &mask,
+            |lang, source, _f, _c, _slug, _a| {
+                rendered.push(format!("{lang}: {source}"));
+                html.to_string()
+            },
+        );
+        (rendered, mask.restore(&result))
+    }
+
+    #[test]
+    fn test_a_diagram_in_a_callout_a_quote_or_a_list_item_is_rendered_in_place() {
+        let text = "\
+> [!note] 도표
+> ```mermaid
+> graph TD
+>   A --> B
+>
+>   B --> C
+> ```
+
+- 항목
+  ```d2
+  A -> B
+  ```
+- 다음
+
+> > ```typst
+> > x
+> > ```
+";
+        let (rendered, result) = diagrams_of(text, "<svg></svg>");
+        assert_eq!(
+            rendered,
+            [
+                "mermaid: graph TD\n  A --> B\n\n  B --> C\n",
+                "d2: A -> B\n",
+                "typst: x\n"
+            ]
+        );
+        assert_eq!(
+            result,
+            "> [!note] 도표\n> <svg></svg>\n\n- 항목\n  <svg></svg>\n- 다음\n\n> > <svg></svg>\n"
+        );
+    }
+
+    #[test]
+    fn test_every_line_of_a_rendered_diagram_stays_in_its_block() {
+        let html = "<div>\n<img />\n</div>";
+        let (_, in_a_quote) = diagrams_of("> ```d2\n> A -> B\n> ```\n", html);
+        assert_eq!(in_a_quote, "> <div>\n> <img />\n> </div>\n");
+        let (_, in_an_item) = diagrams_of("1. 항목\n   ```d2\n   A -> B\n   ```\n", html);
+        assert_eq!(in_an_item, "1. 항목\n   <div>\n   <img />\n   </div>\n");
+        // A diagram that fails comes back as its code block, in its block too.
+        let (_, failed) = diagrams_of("> ```d2\n> A -> B\n> ```\n", "```d2\nA -> B\n```");
+        assert_eq!(failed, "> ```d2\n> A -> B\n> ```\n");
+    }
+
+    #[test]
+    fn test_text_right_below_a_diagram_is_set_apart_by_a_blank_line() {
+        // What a diagram becomes is HTML. Without the blank line the reader
+        // would take the next line as more of that HTML.
+        let (_, top) = diagrams_of("```d2\nA\n```\n다음 글 `<b>`\n", "<svg></svg>");
+        assert_eq!(top, "<svg></svg>\n\n다음 글 `<b>`\n");
+        let (_, quote) = diagrams_of("> ```d2\n> A\n> ```\n> 다음 글\n", "<svg></svg>");
+        assert_eq!(quote, "> <svg></svg>\n>\n> 다음 글\n");
+        let (_, item) = diagrams_of(
+            "- 항목\n  ```d2\n  A\n  ```\n  이어지는 글\n- 다음\n",
+            "<svg></svg>",
+        );
+        assert_eq!(item, "- 항목\n  <svg></svg>\n\n  이어지는 글\n- 다음\n");
+        // A blank line that is there already, and text that has left the
+        // block, need none.
+        let (_, blank) = diagrams_of("```d2\nA\n```\n\n다음 글\n", "<svg></svg>");
+        assert_eq!(blank, "<svg></svg>\n\n다음 글\n");
+        let (_, left) = diagrams_of("> ```d2\n> A\n> ```\n밖의 글\n", "<svg></svg>");
+        assert_eq!(left, "> <svg></svg>\n밖의 글\n");
+    }
+
+    #[test]
+    fn test_a_fence_that_its_block_does_not_close_is_left_alone() {
+        for text in [
+            // The quote ends before the fence is closed; the fence below is
+            // another code block.
+            "> ```mermaid\n> graph TD\n\n```\ncode\n```\n",
+            // The same, with the other block in a quote of its own.
+            "> ```mermaid\n> graph TD\n\n> ```\n> code\n> ```\n",
+            // A fence that is closed one quote deeper is not closed.
+            "> ```mermaid\n> graph TD\n> > ```\n",
+            // The list item ends before the fence is closed.
+            "- 항목\n  ```d2\n  A -> B\n\n문단\n\n```\ncode\n```\n",
+            // The same, and the line that ends the item holds a code span,
+            // which stands as a mark in its line the way a line of code does.
+            "- 항목\n  ```d2\n  A -> B\n글과 `코드` 줄\n  ```\n",
+        ] {
+            let (rendered, result) = diagrams_of(text, "<svg></svg>");
+            assert!(rendered.is_empty(), "{text:?} rendered {rendered:?}");
+            assert_eq!(result, text);
+        }
+    }
+
+    #[test]
+    fn test_a_fence_between_the_lines_of_an_html_block_is_rendered_as_before() {
+        // To the parser this fence is text of the HTML block, not a code
+        // block, so its lines carry no marks. At the top of a note the pass
+        // reads on to the next line of backticks, as it always did.
+        let (rendered, result) = diagrams_of(
+            "<details>\n<summary>도표</summary>\n```d2\nA -> B\n```\n</details>\n",
+            "<svg></svg>",
+        );
+        assert_eq!(rendered, ["d2: A -> B\n"]);
+        assert_eq!(
+            result,
+            "<details>\n<summary>도표</summary>\n<svg></svg>\n\n</details>\n"
+        );
+    }
+
     #[test]
     fn test_page_namespace_rewrites_embeds_and_markdown_images() {
         let (embeds, embedded) =
             convert_image_embeds("![[a b.png|200]]", PAGE_ASSET_URL, &CodeMask::default());
-        assert_eq!(
-            embeds,
-            r#"<img src="/assets/pages/a b.png" alt="" width="200" />"#
-        );
+        assert_eq!(embeds, r"![\|200](/assets/pages/a%20b.png)");
         assert_eq!(embedded, vec!["a b.png".to_string()]);
         let (markdown, _) =
             convert_markdown_images("![x](p.png)", PAGE_ASSET_URL, &CodeMask::default());
@@ -1948,7 +2760,7 @@ mod tests {
     fn test_image_embed_with_dot_dot_keeps_the_file_name_only() {
         let (content, images) =
             convert_image_embeds("![[../../x.png]]", POST_ASSET_URL, &CodeMask::default());
-        assert_eq!(content, r#"<img src="/assets/x.png" alt="" />"#);
+        assert_eq!(content, "![](/assets/x.png)");
         assert_eq!(images, vec!["x.png".to_string()]);
     }
 
@@ -1961,8 +2773,96 @@ mod tests {
         );
         assert_eq!(
             content,
-            r#"<img src="/assets/figure.png" alt="그림 7.1: 피벗 $A[r] = 4$를 기준으로 재배치된다." />"#
+            r"![그림 7\.1\: 피벗 \$A\[r\] \= 4\$를 기준으로 재배치된다\.](/assets/figure.png)"
         );
+    }
+
+    /// What `convert_image_embeds` writes for `embed`, a post's image.
+    fn image_written_for(embed: &str) -> String {
+        convert_image_embeds(embed, POST_ASSET_URL, &CodeMask::default()).0
+    }
+
+    #[test]
+    fn test_an_image_embed_is_written_as_a_markdown_image() {
+        assert_eq!(image_written_for("![[a.png]]"), "![](/assets/a.png)");
+        assert_eq!(
+            image_written_for("![[a.png|설명]]"),
+            "![설명](/assets/a.png)"
+        );
+        // The line stays one line of text: what stands around the image and
+        // the line below it are read as Markdown.
+        assert_eq!(
+            image_written_for("앞 ![[a.png]] 뒤 `코드`"),
+            "앞 ![](/assets/a.png) 뒤 `코드`"
+        );
+    }
+
+    #[test]
+    fn test_an_image_size_stands_behind_a_bar_at_the_end_of_the_image_text() {
+        assert_eq!(
+            image_written_for("![[a.png|300]]"),
+            r"![\|300](/assets/a.png)"
+        );
+        assert_eq!(
+            image_written_for("![[a.png|300x200]]"),
+            r"![\|300x200](/assets/a.png)"
+        );
+        // Any digits are a size, and the site reads the same digits as one.
+        assert_eq!(image_written_for("![[a.png|0]]"), r"![\|0](/assets/a.png)");
+        // In a table the note writes the bar with a backslash. The bar that
+        // is written always has one, so it splits no cell.
+        assert_eq!(
+            image_written_for(r"| ![[a.png\|50]] |"),
+            r"| ![\|50](/assets/a.png) |"
+        );
+        // A caption that holds a bar keeps it, as text.
+        assert_eq!(
+            image_written_for("![[a.png|왼쪽 | 오른쪽]]"),
+            r"![왼쪽 \| 오른쪽](/assets/a.png)"
+        );
+    }
+
+    #[test]
+    fn test_an_image_tail_stays_behind_the_address() {
+        assert_eq!(
+            image_written_for("![[a.png#invert]]"),
+            "![](/assets/a.png#invert)"
+        );
+        assert_eq!(
+            image_written_for("![[a.png#invert|300]]"),
+            r"![\|300](/assets/a.png#invert)"
+        );
+        // A `#` and nothing behind it adds nothing.
+        assert_eq!(image_written_for("![[a.png#]]"), "![](/assets/a.png)");
+        let (_, images) =
+            convert_image_embeds("![[a.png#invert]]", POST_ASSET_URL, &CodeMask::default());
+        assert_eq!(images, ["a.png"]);
+    }
+
+    #[test]
+    fn test_an_image_address_keeps_letters_of_other_scripts_and_encodes_ascii_marks() {
+        assert_eq!(
+            image_written_for("![[화면 (1) #2.png]]"),
+            "![](/assets/화면%20%281%29%20%232.png)"
+        );
+        assert_eq!(
+            image_written_for("![[50%_a&b.png]]"),
+            "![](/assets/50%25_a%26b.png)"
+        );
+    }
+
+    #[test]
+    fn test_every_image_format_obsidian_accepts_is_an_image() {
+        let (content, images) = convert_image_embeds(
+            "![[photo.avif]] ![[scan.BMP|40]]",
+            POST_ASSET_URL,
+            &CodeMask::default(),
+        );
+        assert_eq!(
+            content,
+            r"![](/assets/photo.avif) ![\|40](/assets/scan.BMP)"
+        );
+        assert_eq!(images, ["photo.avif", "scan.BMP"]);
     }
 
     fn failure(lang: &str, slug: &str) -> DiagramFailure {

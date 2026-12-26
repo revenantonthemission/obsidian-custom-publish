@@ -14,12 +14,14 @@ import { transformerMetaHighlight } from '@shikijs/transformers';
 import rehypeSlug from 'rehype-slug';
 import rehypeStringify from 'rehype-stringify';
 import path from 'node:path';
-import { EXIT, visit } from 'unist-util-visit';
+import { EXIT, SKIP, visit } from 'unist-util-visit';
 import type { Root, Element, ElementContent, Text } from 'hast';
 import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
+import { rehypeCallouts } from './callouts';
 import { rehypeHomeSections } from './home-sections';
 import { assetImageSize } from './image-size';
+import { rehypeImageSizeSyntax } from './image-size-syntax';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
 // every syntax color reaches 4.5:1 on the code panel token --c-code-bg
 // (tests/unit/hig-tokens.test.ts recomputes that from these files).
@@ -170,59 +172,136 @@ function rehypeImageLoading(): Transformer<Root> {
   };
 }
 
+/** The caption of `node`: the alt text of an image that has one. */
+function captionOf(node: ElementContent): string | null {
+  if (node.type !== 'element' || node.tagName !== 'img') return null;
+  const { alt } = node.properties;
+  return typeof alt === 'string' && alt !== '' && alt !== 'image' ? alt : null;
+}
+
+/** `image` in a figure, with `caption` below it. */
+function captionedFigure(image: Element, caption: string): Element {
+  return {
+    type: 'element',
+    tagName: 'figure',
+    properties: { className: ['image-figure'] },
+    children: [
+      image,
+      {
+        type: 'element',
+        tagName: 'figcaption',
+        properties: {},
+        children: [{ type: 'text', value: caption }],
+      },
+    ],
+  };
+}
+
+function isBlank(node: ElementContent): boolean {
+  return node.type === 'text' && node.value.trim() === '';
+}
+
 /**
- * Wraps an image that has alt text in a figure with that caption. An image
- * alone in a Markdown paragraph becomes the figure itself; an image inline
- * with other text, or inside a link, keeps only its alt text so the HTML never
- * nests block content in a paragraph or a link.
+ * The children of a paragraph, line by line. A text is cut at every line
+ * ending it holds; an element stays whole on the line where it starts.
+ */
+function paragraphLines(children: ElementContent[]): ElementContent[][] {
+  const lines: ElementContent[][] = [[]];
+  for (const child of children) {
+    if (child.type !== 'text') {
+      lines.at(-1)?.push(child);
+      continue;
+    }
+    child.value.split('\n').forEach((piece, at) => {
+      if (at > 0) lines.push([]);
+      if (piece !== '') lines.at(-1)?.push({ type: 'text', value: piece });
+    });
+  }
+  return lines;
+}
+
+/**
+ * The image that stands alone on `line`, if one does. A hard break at the
+ * end of the line only ends it.
+ */
+function loneImage(line: ElementContent[]): Element | null {
+  const held = line.filter((node) => !isBlank(node));
+  const last = held.at(-1);
+  if (last?.type === 'element' && last.tagName === 'br') held.pop();
+  const [only] = held;
+  if (held.length !== 1 || only?.type !== 'element' || only.tagName !== 'img') return null;
+  return only;
+}
+
+/**
+ * What stands in place of `paragraph` when one of its lines is a captioned
+ * image alone: that image as a figure, and the lines around it as
+ * paragraphs. `null` when it has no such line.
+ */
+function paragraphWithFigures(paragraph: Element): ElementContent[] | null {
+  const lines = paragraphLines(paragraph.children);
+  const figures = lines.map((line) => {
+    const image = loneImage(line);
+    const caption = image === null ? null : captionOf(image);
+    return image === null || caption === null ? null : captionedFigure(image, caption);
+  });
+  if (figures.every((figure) => figure === null)) return null;
+
+  const blocks: ElementContent[] = [];
+  let open: ElementContent[] = [];
+  const close = () => {
+    if (open.some((node) => !isBlank(node))) {
+      blocks.push({ ...paragraph, children: open });
+    }
+    open = [];
+  };
+  lines.forEach((line, at) => {
+    const figure = figures[at];
+    if (figure) {
+      close();
+      blocks.push(figure);
+      return;
+    }
+    if (open.length > 0) open.push({ type: 'text', value: '\n' });
+    open.push(...line);
+  });
+  close();
+  return blocks.flatMap((block, at) =>
+    at === 0 ? [block] : [{ type: 'text', value: '\n' } satisfies Text, block]
+  );
+}
+
+/**
+ * Wraps an image that has alt text in a figure with that caption.
+ *
+ * In a paragraph, an image is a figure when it stands alone on its line. The
+ * preprocessor writes an embedded image file as a Markdown image, and
+ * Markdown joins lines without a blank line between them into one paragraph:
+ * two images on two lines, or an image and the text right below it. The
+ * figure takes the place of its line, and the lines around it stay
+ * paragraphs, so the HTML never nests a figure in a paragraph.
+ *
+ * An image with other text on its line, or inside a link, keeps only its alt
+ * text. Outside a paragraph (a list item, a table cell, HTML written in a
+ * note) an image with alt text is a figure where it stands.
  */
 function rehypeImageCaption() {
   return (tree: Root) => {
     visit(tree, 'element', (node: Element, index, parent) => {
       if (!parent || index === undefined) return;
-      if (node.tagName !== 'img') return;
-
-      const alt = node.properties.alt;
-      if (typeof alt !== 'string' || !alt || alt === 'image') return;
-
-      // Inline images, including linked images, stay inline.
-      if (parent.type === 'element' && parent.tagName === 'a') return;
-      if (parent.type === 'element' && parent.tagName === 'p') {
-        const meaningful = parent.children.filter(
-          (child) => child.type !== 'text' || child.value.trim() !== ''
-        );
-        if (meaningful.length !== 1 || meaningful[0] !== node) return;
-      }
-
-      const figure: Element = {
-        type: 'element',
-        tagName: 'figure',
-        properties: { className: ['image-figure'] },
-        children: [
-          node,
-          {
-            type: 'element',
-            tagName: 'figcaption',
-            properties: {},
-            children: [{ type: 'text', value: alt }],
-          },
-        ],
-      };
-      parent.children[index] = figure;
+      const caption = captionOf(node);
+      if (caption === null) return;
+      if (parent.type === 'element' && (parent.tagName === 'a' || parent.tagName === 'p')) return;
+      parent.children[index] = captionedFigure(node, caption);
     });
 
-    // Markdown puts a standalone image in a paragraph. Move the figure out of
-    // that paragraph instead of leaving invalid <p><figure>…</figure></p>.
     visit(tree, 'element', (node: Element, index, parent) => {
       if (!parent || index === undefined) return;
       if (node.tagName !== 'p') return;
-      const meaningful = node.children.filter(
-        (child) => child.type !== 'text' || child.value.trim() !== ''
-      );
-      if (meaningful.length !== 1) return;
-      const only = meaningful[0];
-      if (only?.type !== 'element' || only.tagName !== 'figure') return;
-      parent.children[index] = only;
+      const blocks = paragraphWithFigures(node);
+      if (blocks === null) return;
+      parent.children.splice(index, 1, ...blocks);
+      return [SKIP, index + blocks.length];
     });
   };
 }
@@ -317,7 +396,13 @@ function createProcessor(homeSections: boolean) {
           abbrDefinition: () => undefined,
         },
       })
-      .use(rehypeRaw) // Pass through raw HTML from preprocessor (callout divs, wikilink anchors)
+      // `![글|100](주소)`: the size behind the bar becomes the image's width
+      // (image-size-syntax.ts). Before rehypeRaw, so an `<img>` tag written in
+      // a note is not read.
+      .use(rehypeImageSizeSyntax)
+      .use(rehypeRaw) // Pass through raw HTML from preprocessor (wikilink anchors, diagrams)
+      // A quote that starts with `[!type]` becomes a callout (callouts.ts).
+      .use(rehypeCallouts)
       .use(rehypeShiki, {
         themes: {
           light: xcodeLight,
