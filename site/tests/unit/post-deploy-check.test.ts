@@ -332,6 +332,7 @@ describe('post-deploy-check: build warnings', () => {
   "warnings": {
     "attachment": 0,
     "diagram": 0,
+    "draft-link": 0,
     "embed": 0,
     "heading": 0,
     "hidden-rest": 0,
@@ -344,6 +345,7 @@ describe('post-deploy-check: build warnings', () => {
     expect(report.ok && report.warnings.map(([kind]) => kind)).toEqual([
       'attachment',
       'diagram',
+      'draft-link',
       'embed',
       'heading',
       'hidden-rest',

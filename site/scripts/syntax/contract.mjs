@@ -692,10 +692,14 @@ export const rows = Object.freeze([
   {
     id: 'd42',
     family: '링크',
-    name: '초안 폴더(Drafts)에 있는 노트로 가는 링크',
+    name: '초안 폴더(Drafts)에 있는 노트로 가는 링크: 빌드가 알리고 글자로 보임',
     kind: 'policy',
     status: 'same',
-    stops: [/^PUB010 .*\bd42\.md: link names no published note: \[\[초안 노트\]\]$/m],
+    warns: [
+      /^warning: .*\bd42\.md: link to a draft: \[\[초안 노트\]\] in 1 place; the site shows it as its words$/m,
+    ],
+    html: [/^<p>초안 노트<\/p>\s*$/],
+    noHtml: [/<a /],
   },
   {
     id: 'd43',
@@ -1195,6 +1199,14 @@ export const rows = Object.freeze([
     kind: 'policy',
     status: 'same',
     stops: [/^PUB010 .*\be50\.md: embed names no published note: !\[\[없는 노트\]\]$/m],
+  },
+  {
+    id: 'e52',
+    family: '임베드',
+    name: '초안 폴더(Drafts)에 있는 노트 임베드 ![[초안 노트]]',
+    kind: 'policy',
+    status: 'same',
+    stops: [/^PUB010 .*\be52\.md: embed names no published note: !\[\[초안 노트\]\]$/m],
   },
   {
     id: 'e51',

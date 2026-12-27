@@ -32,6 +32,10 @@ pub enum Kind {
     /// A diagram whose file could not be written, or that did not render.
     /// (A diagram that did not render also fails the run.)
     Diagram,
+    /// A link to a note that waits in `Drafts`, published as its words
+    /// (`stops`). One warning for each note and each way the link is
+    /// written there.
+    DraftLink,
     /// An embed that was left as a link.
     Embed,
     /// A link or an embed that names a heading its note does not have.
@@ -50,9 +54,10 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in the order of their names.
-    pub const ALL: [Kind; 7] = [
+    pub const ALL: [Kind; 8] = [
         Kind::Attachment,
         Kind::Diagram,
+        Kind::DraftLink,
         Kind::Embed,
         Kind::Heading,
         Kind::HiddenRest,
@@ -65,6 +70,7 @@ impl Kind {
         match self {
             Kind::Attachment => "attachment",
             Kind::Diagram => "diagram",
+            Kind::DraftLink => "draft-link",
             Kind::Embed => "embed",
             Kind::Heading => "heading",
             Kind::HiddenRest => "hidden-rest",

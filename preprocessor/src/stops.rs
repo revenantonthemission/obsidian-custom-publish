@@ -17,11 +17,26 @@
 //! ## A note that is not there
 //!
 //! "Not there" is what a run can tell: no published note has the name
-//! (`VaultIndex::resolve_name`). A run reads the posts folder and the pages
-//! folder and nothing else, so a note in `Drafts`, in a dot folder or in
-//! another folder of the vault is not there either. A link to a note that is
-//! written but not published stops the run like a link to a note that was
-//! never written.
+//! (`VaultIndex::resolve_name`), and no note that waits in `Drafts` has it
+//! (`VaultIndex::names_draft`). A run reads the posts folder and the pages
+//! folder and nothing else, so a note in a dot folder or in another folder
+//! of the vault is not there.
+//!
+//! ## A note that waits in `Drafts`
+//!
+//! A link to a draft does not stop the run (the owner, 2026-12-27: the real
+//! vault held 99 such lines in 29 notes, the habit of linking to a note
+//! before it is published). The site shows the link as its words, as it
+//! always did, and the run warns: once for each way a note writes the link
+//! (`DraftLink::warning`, counted as `draft-link`). When the draft is
+//! published the link leads to it without a change to the note.
+//!
+//! A draft is known by its name alone. The run lists the directory entries
+//! of `Drafts` and opens no file there (`walker::draft_notes`).
+//!
+//! An embed of a draft stops the run, as an embed of a note that was never
+//! written does: an embed stands for the text of the note, and that text is
+//! not published.
 //!
 //! What is read is what the transform would turn into a link or an embed:
 //! the body with its hidden text and its code taken out
@@ -55,6 +70,8 @@
 //! than be published as its text. A link to such a file, `[[Name.canvas]]`,
 //! is a link to a file like any other and is not read here.
 
+use std::path::Path;
+
 use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 
 use crate::code::{fence_tabs_as_spaces, parser_options};
@@ -66,9 +83,11 @@ use crate::types::VaultIndex;
 /// A reason to stop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// `[[Name]]` or `[words](Name.md)`, and no published note has the name.
+    /// `[[Name]]` or `[words](Name.md)`, and neither a published note nor a
+    /// draft has the name.
     MissingLink,
-    /// `![[Name]]`, and no published note has the name.
+    /// `![[Name]]`, and no published note has the name. A draft may have it:
+    /// its text is not published, so there is nothing to bring.
     MissingEmbed,
     /// A code block with the language `query`.
     QueryBlock,
@@ -113,6 +132,51 @@ impl Found {
             Stop::BaseEmbed => {
                 format!("embed of a base, which the site cannot show{places}: {written}")
             }
+        }
+    }
+}
+
+/// A link to a note that waits in `Drafts`: how the note writes it, and in
+/// how many places. It does not stop the run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftLink {
+    pub written: String,
+    pub places: usize,
+}
+
+impl DraftLink {
+    /// The exact warning line for the note at `path`.
+    pub fn warning(&self, path: &Path) -> String {
+        let places = match self.places {
+            1 => "1 place".to_string(),
+            n => format!("{n} places"),
+        };
+        format!(
+            "warning: {}: link to a draft: {} in {places}; the site shows it as its words",
+            path.display(),
+            self.written,
+        )
+    }
+}
+
+/// What `read` finds in the text of one note.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Text {
+    /// What stops the run, each once, in the order first seen.
+    pub stops: Vec<Found>,
+    /// The links to drafts, each once, in the order first seen.
+    pub draft_links: Vec<DraftLink>,
+}
+
+impl Text {
+    fn draft_link(&mut self, written: String) {
+        match self
+            .draft_links
+            .iter_mut()
+            .find(|link| link.written == written)
+        {
+            Some(link) => link.places += 1,
+            None => self.draft_links.push(DraftLink { written, places: 1 }),
         }
     }
 }
@@ -183,11 +247,18 @@ fn before_bar(name: &str) -> &str {
     name.strip_suffix('\\').unwrap_or(name).trim()
 }
 
-/// What stops a run in the note whose text is `raw`: frontmatter and body,
-/// as the scan keeps it (`PostMeta::raw_content`). `index` holds every note
-/// of the run.
+/// What stops a run in the note whose text is `raw`. See `read`.
 pub fn find(index: &VaultIndex, raw: &str) -> Vec<Found> {
+    read(index, raw).stops
+}
+
+/// What stops a run in the note whose text is `raw`, and the links to
+/// drafts that it holds. `raw` is frontmatter and body, as the scan keeps
+/// it (`PostMeta::raw_content`). `index` holds every note of the run and
+/// the names of the drafts.
+pub fn read(index: &VaultIndex, raw: &str) -> Text {
     let mut findings = Findings::default();
+    let mut text = Text::default();
     let missing = |name: &str| index.resolve_name(name).is_none();
 
     let (mask, body) = masked_body(raw);
@@ -228,7 +299,12 @@ pub fn find(index: &VaultIndex, raw: &str) -> Vec<Found> {
                 continue;
             }
             if missing(&name) {
-                findings.add(Stop::MissingLink, mask.restore(&caps[0]));
+                let written = mask.restore(&caps[0]);
+                if index.names_draft(&name) {
+                    text.draft_link(written);
+                } else {
+                    findings.add(Stop::MissingLink, written);
+                }
             }
         }
     }
@@ -239,7 +315,12 @@ pub fn find(index: &VaultIndex, raw: &str) -> Vec<Found> {
             && path.to_lowercase().ends_with(".md")
             && missing(&path)
         {
-            findings.add(Stop::MissingLink, format!("[…]({destination})"));
+            let written = format!("[…]({destination})");
+            if index.names_draft(&path) {
+                text.draft_link(written);
+            } else {
+                findings.add(Stop::MissingLink, written);
+            }
         }
     }
 
@@ -258,7 +339,8 @@ pub fn find(index: &VaultIndex, raw: &str) -> Vec<Found> {
         }
     }
 
-    findings.0
+    text.stops = findings.0;
+    text
 }
 
 #[cfg(test)]
@@ -267,9 +349,10 @@ mod tests {
     use std::path::PathBuf;
 
     use super::*;
-    use crate::types::{NoteSource, PostMeta};
+    use crate::types::{DraftNote, NoteSource, PostMeta};
 
-    /// An index that holds the notes `Target Note` (in `Sub/`) and `Node.js`.
+    /// An index that holds the notes `Target Note` (in `Sub/`) and `Node.js`,
+    /// and the draft `Waiting`.
     fn index() -> VaultIndex {
         let note = |title: &str, path: &str| PostMeta {
             slug: title.to_lowercase().replace(' ', "-"),
@@ -302,7 +385,20 @@ mod tests {
             name_map,
             heading_map: HashMap::new(),
             block_map: HashMap::new(),
+            drafts: vec![DraftNote {
+                name: "Waiting".to_string(),
+                file_path: PathBuf::from("/vault/Notes/Drafts/Waiting.md"),
+            }],
         }
+    }
+
+    /// `(written, places)` of the links to drafts in `body`.
+    fn draft_links(body: &str) -> Vec<(String, usize)> {
+        read(&index(), body)
+            .draft_links
+            .into_iter()
+            .map(|link| (link.written, link.places))
+            .collect()
     }
 
     /// `(stop, written, places)` of everything found in `body`.
@@ -520,6 +616,68 @@ tag:#example
         assert_eq!(
             found("[[없는 `코드` 노트]]"),
             [link("[[없는 `코드` 노트]]")]
+        );
+    }
+
+    #[test]
+    fn a_link_to_a_draft_is_no_stop() {
+        let body =
+            "[[Waiting]] [[waiting#제목|곧]] [[Waiting]] [글](Waiting.md) [[Drafts/Waiting]]";
+        assert_eq!(found(body), []);
+        assert_eq!(
+            draft_links(body),
+            [
+                ("[[Waiting]]".to_string(), 2),
+                ("[[waiting#제목|곧]]".to_string(), 1),
+                ("[[Drafts/Waiting]]".to_string(), 1),
+                ("[…](Waiting.md)".to_string(), 1),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_embed_of_a_draft_is_a_stop() {
+        assert_eq!(
+            found("![[Waiting]]\n\n![[Waiting#제목]]"),
+            [
+                (Stop::MissingEmbed, "![[Waiting]]".to_string(), 1),
+                (Stop::MissingEmbed, "![[Waiting#제목]]".to_string(), 1),
+            ]
+        );
+        assert_eq!(draft_links("![[Waiting]]"), []);
+    }
+
+    #[test]
+    fn a_name_that_is_no_draft_either_is_a_stop() {
+        let body = "[[Waiting]] [[Waiting 2]] [[Other/Waiting]]";
+        assert_eq!(
+            found(body),
+            [link("[[Waiting 2]]"), link("[[Other/Waiting]]")]
+        );
+        assert_eq!(draft_links(body), [("[[Waiting]]".to_string(), 1)]);
+    }
+
+    #[test]
+    fn a_link_to_a_draft_in_code_or_hidden_is_not_read() {
+        assert_eq!(draft_links("`[[Waiting]]`\n\n%%[[Waiting]]%%\n"), []);
+    }
+
+    #[test]
+    fn the_warning_says_where_how_and_how_often() {
+        let line = |places| {
+            DraftLink {
+                written: "[[초안 글|곧]]".to_string(),
+                places,
+            }
+            .warning(Path::new("/vault/Notes/A.md"))
+        };
+        assert_eq!(
+            line(1),
+            "warning: /vault/Notes/A.md: link to a draft: [[초안 글|곧]] in 1 place; the site shows it as its words"
+        );
+        assert_eq!(
+            line(3),
+            "warning: /vault/Notes/A.md: link to a draft: [[초안 글|곧]] in 3 places; the site shows it as its words"
         );
     }
 

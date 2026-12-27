@@ -148,6 +148,7 @@ pub struct PublicationCatalog {
     link_targets: VaultIndex,
     kinds: Vec<EntryKind>,
     posts_only: VaultIndex,
+    draft_link_warnings: Vec<String>,
 }
 
 impl PublicationCatalog {
@@ -158,7 +159,7 @@ impl PublicationCatalog {
         check_homepage_cardinality(&index, &kinds, &mut diags);
         check_slug_clashes(&index, &kinds, &mut diags);
         check_embeds(&index, &kinds, &mut diags);
-        check_text(&index, &kinds, &mut diags);
+        let draft_link_warnings = check_text(&index, &kinds, &mut diags);
 
         if !diags.is_empty() {
             sort_diagnostics(&mut diags);
@@ -171,7 +172,16 @@ impl PublicationCatalog {
             link_targets: index,
             kinds,
             posts_only,
+            draft_link_warnings,
         })
+    }
+
+    /// One warning line for each note and each way it writes a link to a
+    /// note that waits in `Drafts` (`stops.rs`), in the order of the notes.
+    /// The site shows such a link as its words. The caller prints the lines
+    /// of the scan it publishes from.
+    pub fn draft_link_warnings(&self) -> &[String] {
+        &self.draft_link_warnings
     }
 
     /// Link-rendering view: every entry.
@@ -406,9 +416,12 @@ fn check_embeds(
 }
 
 /// What stops a run in the text of a published note (`stops.rs`): a link or
-/// an embed that names no published note is PUB010, and a notation that the
-/// site cannot show is PUB011. One finding for each way it is written in the
+/// an embed that names no note is PUB010, and a notation that the site
+/// cannot show is PUB011. One finding for each way it is written in the
 /// note, in the order the note has them.
+///
+/// A link to a note that waits in `Drafts` does not stop the run. The
+/// warning lines for those links are returned, in the order of the notes.
 ///
 /// Every note is read but the retired homepage note, which is never
 /// published. A name is looked up among all notes of the run, so a link to a
@@ -418,12 +431,19 @@ fn check_text(
     index: &VaultIndex,
     kinds: &[Option<EntryKind>],
     diags: &mut Vec<PublicationDiagnostic>,
-) {
+) -> Vec<String> {
+    let mut draft_link_warnings = Vec::new();
     for (note, kind) in index.posts.iter().zip(kinds) {
         if *kind == Some(EntryKind::RetiredHomepage) {
             continue;
         }
-        for found in crate::stops::find(index, &note.raw_content) {
+        let text = crate::stops::read(index, &note.raw_content);
+        draft_link_warnings.extend(
+            text.draft_links
+                .iter()
+                .map(|link| link.warning(&note.file_path)),
+        );
+        for found in text.stops {
             let code = match found.stop {
                 Stop::MissingLink | Stop::MissingEmbed => DiagnosticCode::Pub010,
                 Stop::QueryBlock | Stop::BaseBlock | Stop::CanvasEmbed | Stop::BaseEmbed => {
@@ -438,6 +458,7 @@ fn check_text(
             });
         }
     }
+    draft_link_warnings
 }
 
 fn embed_diagnostic(
@@ -521,5 +542,7 @@ fn filtered_index(index: &VaultIndex, kinds: &[EntryKind], keep: EntryKind) -> V
         name_map,
         heading_map,
         block_map,
+        // A view for discovery asks nothing of drafts.
+        drafts: Vec::new(),
     }
 }

@@ -1,6 +1,7 @@
 //! What stops a publishing run in the text of a note (`stops`, `catalog`):
-//! a link or an embed that names no published note (PUB010), and a notation
-//! that the site cannot show (PUB011). Real binary, temporary vaults: a
+//! a link or an embed that names no note (PUB010), and a notation that the
+//! site cannot show (PUB011). A link to a note that waits in `Drafts` does
+//! not stop it: the run warns and goes on. Real binary, temporary vaults: a
 //! stopped run must have stamped and written nothing.
 
 mod common;
@@ -149,19 +150,276 @@ fn every_way_of_naming_a_missing_note_is_reported_once() {
     );
 }
 
-/// A note that is written but not published is not there for the run: the
-/// walker opens neither `Drafts` nor a dot folder.
+// ------------------------------------------------ a note in `Drafts`
+
+/// The warnings of a run about links to drafts, in the order printed.
+fn draft_warnings(run: &Output) -> Vec<String> {
+    stderr_of(run)
+        .lines()
+        .filter(|line| line.starts_with("warning:") && line.contains(": link to a draft: "))
+        .map(str::to_string)
+        .collect()
+}
+
+fn draft_warning(path: &str, written: &str, places: &str) -> String {
+    format!(
+        "warning: {path}: link to a draft: {written} in {places}; the site shows it as its words"
+    )
+}
+
+fn page(v: &Vault, slug: &str) -> String {
+    std::fs::read_to_string(v.output.join(format!("posts/{slug}.md"))).unwrap()
+}
+
+/// A link to a note that waits in `Drafts` does not stop the run (the
+/// owner, 2026-12-27). The site shows the link as its words, as it did
+/// before links were checked, and the run warns once for each way the note
+/// writes the link.
 #[test]
-fn a_link_to_a_draft_stops_the_run() {
+fn a_link_to_a_draft_publishes_as_its_words_and_is_warned_about() {
     let v = vault();
-    let path = shown(&put(&v.notes, "A.md", &note("곧 나올 글: [[초안 글]]\n")));
+    let body = "곧 나올 글: [[초안 글]] 그리고 [[초안 글]], [[초안 글#제목|다른 이름]], [글](초안%20글.md)\n";
+    let path = shown(&put(&v.notes, "A.md", &note(body)));
+    put(&v.notes, "Drafts/초안 글.md", "아직 쓰는 중.\n");
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(
+        draft_warnings(&run),
+        [
+            draft_warning(&path, "[[초안 글]]", "2 places"),
+            draft_warning(&path, "[[초안 글#제목|다른 이름]]", "1 place"),
+            draft_warning(&path, "[…](초안%20글.md)", "1 place"),
+        ]
+    );
+    let page = page(&v, "a");
+    assert!(
+        page.contains("곧 나올 글: 초안 글 그리고 초안 글, 다른 이름, 글"),
+        "{page}"
+    );
+    assert!(!page.contains("[[") && !page.contains("]("), "{page}");
+}
+
+/// A draft is known by its directory entry alone. The run opens no file in
+/// `Drafts`: a draft that is not text does not trouble it, nothing of the
+/// draft is published or printed, and a stamping run leaves it as it is.
+#[test]
+fn a_draft_is_never_opened_published_or_stamped() {
+    let v = vault();
+    put(&v.notes, "A.md", &note("[[초안 글]]\n"));
+    let drafts = v.notes.join("Drafts");
+    std::fs::create_dir_all(&drafts).unwrap();
+    // Not UTF-8: reading it as a note fails.
+    std::fs::write(drafts.join("초안 글.md"), b"DRAFTSECRET \xff\xfe\n").unwrap();
+    let drafts_before = hash_tree(&drafts);
+
+    for run in [publish(&v), stamp(&v)] {
+        assert_eq!(run.status.code(), Some(0), "stderr: {}", stderr_of(&run));
+        assert_eq!(draft_warnings(&run).len(), 1, "stderr: {}", stderr_of(&run));
+        assert!(!stdout_of(&run).contains("DRAFTSECRET"));
+        assert!(!stderr_of(&run).contains("DRAFTSECRET"));
+        for (file, bytes) in hash_tree(&v.output) {
+            assert!(
+                !bytes.windows(11).any(|window| window == b"DRAFTSECRET"),
+                "{file} holds text of the draft"
+            );
+            assert!(!file.contains("초안"), "{file} is named after the draft");
+        }
+        assert_eq!(hash_tree(&drafts), drafts_before, "the draft is untouched");
+    }
+}
+
+/// An embed stands for the text of its note. The text of a draft is not
+/// published, so an embed of a draft stops the run as an embed of a note
+/// that was never written does.
+#[test]
+fn an_embed_of_a_draft_stops_the_run() {
+    let v = vault();
+    let path = shown(&put(
+        &v.notes,
+        "A.md",
+        &note("![[초안 글]]\n\n![[초안 글#제목]]\n"),
+    ));
+    put(&v.notes, "Drafts/초안 글.md", "## 제목\n\n아직 쓰는 중.\n");
+
+    assert_stops(
+        &v,
+        &[
+            format!("PUB010 {path}: embed names no published note: ![[초안 글]]"),
+            format!("PUB010 {path}: embed names no published note: ![[초안 글#제목]]"),
+        ],
+    );
+}
+
+/// A name that neither a published note nor a draft has stops the run, with
+/// links to drafts beside it or not.
+#[test]
+fn a_link_to_no_note_stops_the_run_beside_links_to_drafts() {
+    let v = vault();
+    let path = shown(&put(
+        &v.notes,
+        "A.md",
+        &note("[[초안 글]] [[없는 노트]] [[초안 글 2]]\n"),
+    ));
     put(&v.notes, "Drafts/초안 글.md", "아직 쓰는 중.\n");
 
     assert_stops(
         &v,
+        &[
+            format!("PUB010 {path}: link names no published note: [[없는 노트]]"),
+            format!("PUB010 {path}: link names no published note: [[초안 글 2]]"),
+        ],
+    );
+}
+
+/// The name of a draft is read as the name of a published note is: without
+/// regard to case, with or without `.md`, with or without its folders.
+#[test]
+fn a_draft_is_named_as_a_published_note_is() {
+    let v = vault();
+    let body = "[[Waiting]] [[waiting]] [[Waiting.md]] [[Drafts/Waiting]] [[Topic/Drafts/Deep]] [[deep]]\n";
+    put(&v.notes, "A.md", &note(body));
+    put(&v.notes, "Drafts/Waiting.md", "x");
+    put(&v.notes, "Topic/Drafts/Deep.md", "x");
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(draft_warnings(&run).len(), 6, "stderr: {}", stderr_of(&run));
+}
+
+/// A name written with folders names a draft only when the draft lies in
+/// those folders.
+#[test]
+fn folders_that_a_draft_is_not_in_name_no_draft() {
+    let v = vault();
+    let path = shown(&put(&v.notes, "A.md", &note("[[다른 폴더/Waiting]]\n")));
+    put(&v.notes, "Drafts/Waiting.md", "x");
+
+    assert_stops(
+        &v,
         &[format!(
-            "PUB010 {path}: link names no published note: [[초안 글]]"
+            "PUB010 {path}: link names no published note: [[다른 폴더/Waiting]]"
         )],
+    );
+}
+
+/// A draft lies in a `Drafts` folder of one of the two folders the run
+/// reads, at any depth, or below such a folder.
+#[test]
+fn a_draft_lies_in_a_drafts_folder_of_the_run() {
+    let v = vault();
+    put(
+        &v.notes,
+        "A.md",
+        &note("[[One]] [[Two]] [[Three]] [[Four]]\n"),
+    );
+    put(&v.notes, "Drafts/One.md", "x");
+    put(&v.notes, "Topic/Drafts/Two.md", "x");
+    put(&v.notes, "Drafts/Sub/Three.md", "x");
+    put(&v.pages, "About.md", "소개.\n");
+    put(&v.pages, "Drafts/Four.md", "x");
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(draft_warnings(&run).len(), 4, "stderr: {}", stderr_of(&run));
+}
+
+/// What the walk never enters is not known as a draft either: a dot entry,
+/// what lies behind a link, a file that is not Markdown, and a folder of
+/// the vault that the run does not read. A link to such a name stops the
+/// run.
+#[test]
+fn what_is_hidden_linked_or_outside_is_no_draft() {
+    use std::os::unix::fs::symlink;
+
+    let v = vault();
+    put(&v.notes, "Drafts/.hidden/Hidden.md", "x");
+    put(&v.notes, "Drafts/.Dotted.md", "x");
+    put(&v.notes, "Drafts/Text.txt", "x");
+    let elsewhere = put(&v.root, "Elsewhere/Outside.md", "x");
+    put(&v.root, "Elsewhere/Drafts/Far.md", "x");
+    symlink(&elsewhere, v.notes.join("Drafts/Linked.md")).unwrap();
+    symlink(v.root.join("Elsewhere"), v.notes.join("Drafts/Mirror")).unwrap();
+    let body = "[[Hidden]] [[.Dotted]] [[Text]] [[Outside]] [[Far]] [[Linked]]\n";
+    let path = shown(&put(&v.notes, "A.md", &note(body)));
+
+    assert_stops(
+        &v,
+        &["Hidden", ".Dotted", "Text", "Outside", "Far", "Linked"]
+            .map(|name| format!("PUB010 {path}: link names no published note: [[{name}]]")),
+    );
+}
+
+/// A published note comes before a draft of the same name: the link leads
+/// to the published note, and nothing is warned about.
+#[test]
+fn a_published_note_comes_before_a_draft_of_the_same_name() {
+    let v = vault();
+    put(&v.notes, "A.md", &note("[[B]]\n"));
+    put(&v.notes, "B.md", &note("나온 글.\n"));
+    put(&v.notes, "Drafts/B.md", "고쳐 쓰는 중.\n");
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(draft_warnings(&run), Vec::<String>::new());
+    assert!(
+        page(&v, "a").contains(r#"<a href="/posts/b">B</a>"#),
+        "{}",
+        page(&v, "a")
+    );
+}
+
+/// A file restored through iCloud can come back with a decomposed name. A
+/// link, which Obsidian writes composed, still names it.
+#[test]
+fn a_draft_whose_file_name_is_decomposed_is_found() {
+    use unicode_normalization::UnicodeNormalization;
+
+    let v = vault();
+    put(&v.notes, "A.md", &note("[[초안 글]]\n"));
+    let decomposed: String = "초안 글.md".nfd().collect();
+    assert_ne!(decomposed, "초안 글.md");
+    put(&v.notes.join("Drafts"), &decomposed, "x");
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(draft_warnings(&run).len(), 1, "stderr: {}", stderr_of(&run));
+}
+
+/// A site page is read like a post.
+#[test]
+fn a_site_page_that_links_to_a_draft_is_warned_about() {
+    let v = vault();
+    put(&v.notes, "A.md", &note("글.\n"));
+    put(&v.notes, "Drafts/초안 글.md", "x");
+    let path = shown(&put(&v.pages, "About.md", "소개. [[초안 글]]\n"));
+
+    let run = assert_publishes(&v);
+
+    assert_eq!(
+        draft_warnings(&run),
+        [draft_warning(&path, "[[초안 글]]", "1 place")]
+    );
+}
+
+/// A stamping run reads the notes twice. The warning is given once.
+#[test]
+fn a_stamping_run_warns_about_a_link_to_a_draft_once() {
+    let v = vault();
+    let path = shown(&put(&v.notes, "A.md", "날짜가 없는 글. [[초안 글]]\n"));
+    put(&v.notes, "Drafts/초안 글.md", "x");
+
+    let run = stamp(&v);
+
+    assert_eq!(run.status.code(), Some(0), "stderr: {}", stderr_of(&run));
+    assert!(
+        stdout_of(&run).contains("Stamped 1 posts"),
+        "{}",
+        stdout_of(&run)
+    );
+    assert_eq!(
+        draft_warnings(&run),
+        [draft_warning(&path, "[[초안 글]]", "1 place")]
     );
 }
 

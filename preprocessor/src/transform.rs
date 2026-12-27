@@ -2112,6 +2112,7 @@ mod tests {
             name_map: [("Target".to_string(), 0)].into(),
             heading_map: [("Target".to_string(), Vec::new())].into(),
             block_map: [("Target".to_string(), Default::default())].into(),
+            drafts: Vec::new(),
         }
     }
 
@@ -2213,6 +2214,7 @@ mod tests {
                 ("Own".to_string(), Default::default()),
             ]
             .into(),
+            drafts: Vec::new(),
         }
     }
 

@@ -9,7 +9,7 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'vitest';
 
 import { readRunReport, toBuildRecords } from '../../scripts/post-deploy-check.mjs';
@@ -36,7 +36,10 @@ function publish(notes: Record<string, string>): Run {
   const vault = join(work, 'notes');
   const content = join(work, 'content');
   mkdirSync(vault);
-  for (const [name, body] of Object.entries(notes)) writeFileSync(join(vault, name), body);
+  for (const [name, body] of Object.entries(notes)) {
+    mkdirSync(dirname(join(vault, name)), { recursive: true });
+    writeFileSync(join(vault, name), body);
+  }
 
   const run = spawnSync(PREPROCESSOR, [vault, content], { encoding: 'utf8' });
   if (run.status !== 0) {
@@ -58,6 +61,9 @@ describe('the run report, written by the preprocessor and read by the post-deplo
       'Daily.md': `${NOTE}\`\`\`dataview\nLIST\n\`\`\`\n\n오늘은 <% tp.date.now() %> 이에요.\n`,
       // attachment: an image that is nowhere.
       'Picture.md': `${NOTE}![[missing.png]]\n`,
+      // draft-link: a link to a note that waits in `Drafts`.
+      'Later.md': `${NOTE}곧: [[Waiting]]\n`,
+      'Drafts/Waiting.md': '쓰는 중.\n',
     });
   });
 
@@ -74,6 +80,7 @@ describe('the run report, written by the preprocessor and read by the post-deplo
       warnings: [
         ['attachment', 0],
         ['diagram', 0],
+        ['draft-link', 0],
         ['embed', 0],
         ['heading', 0],
         ['hidden-rest', 0],
@@ -82,7 +89,7 @@ describe('the run report, written by the preprocessor and read by the post-deplo
       ],
     });
     expect(toBuildRecords(report, '2026-12-27T15:31:40.000Z').map((r) => r.status)).toEqual(
-      Array.from({ length: 7 }, () => 'pass')
+      Array.from({ length: 8 }, () => 'pass')
     );
   });
 
@@ -94,6 +101,7 @@ describe('the run report, written by the preprocessor and read by the post-deplo
     expect(Object.fromEntries(report.warnings)).toEqual({
       attachment: 1,
       diagram: 0,
+      'draft-link': 1,
       embed: 0,
       heading: 0,
       'hidden-rest': 1,
@@ -110,11 +118,20 @@ describe('the run report, written by the preprocessor and read by the post-deplo
     const records = toBuildRecords(report, '2026-12-27T15:31:40.000Z');
     expect(records.filter((r) => r.status === 'warn').map((r) => [r.check, r.count])).toEqual([
       ['attachment', 1],
+      ['draft-link', 1],
       ['hidden-rest', 1],
       ['plugin-syntax', 2],
     ]);
     const written = JSON.stringify(records);
-    for (const word of ['Hidden', 'Daily', 'Picture', 'missing.png', warned.work]) {
+    for (const word of [
+      'Hidden',
+      'Daily',
+      'Picture',
+      'missing.png',
+      'Later',
+      'Waiting',
+      warned.work,
+    ]) {
       expect(written).not.toContain(word);
     }
   });
