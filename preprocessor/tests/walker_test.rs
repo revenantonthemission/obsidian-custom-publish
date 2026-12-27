@@ -182,7 +182,10 @@ fn the_drafts_are_the_notes_that_a_drafts_folder_keeps_from_the_walk() {
     put(&dir, "Drafts/Deep/Below.md", "x");
     put(&dir, "Topic/Drafts/Nested.md", "x");
     put(&dir, "Drafts/picture.png", "x");
-    put(&dir, "drafts/Lowercase.md", "x");
+    // A folder named in another case is no `Drafts` folder. It lies apart
+    // from `Drafts`: side by side the two are one folder on a file system
+    // that does not tell case apart, as on macOS.
+    put(&dir, "Other/drafts/Lowercase.md", "x");
 
     assert_eq!(
         drafts(&dir),
@@ -197,7 +200,7 @@ fn the_drafts_are_the_notes_that_a_drafts_folder_keeps_from_the_walk() {
     let (files, _) = walk_markdown(&dir).unwrap();
     assert_eq!(
         names(&dir, &files),
-        vec!["Kept.md", "Topic/Kept Too.md", "drafts/Lowercase.md"]
+        vec!["Kept.md", "Other/drafts/Lowercase.md", "Topic/Kept Too.md"]
     );
 }
 
