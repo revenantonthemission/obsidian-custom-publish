@@ -318,7 +318,7 @@ pub(crate) fn masked_body(raw: &str) -> (CodeMask, String) {
 
 /// A note's body as it is published: no frontmatter and no hidden text. The
 /// note itself and every note that embeds it read this same text.
-fn visible_body(raw: &str) -> String {
+pub(crate) fn visible_body(raw: &str) -> String {
     // The scan already removed comments (`scanner::read_note`). Callers that
     // build an index by hand, as tests do, still get them removed here.
     strip_comments(&strip_frontmatter(raw))
@@ -466,6 +466,27 @@ pub(crate) fn strip_marker_prefixes(text: &str) -> String {
 /// Split content into code-fenced and non-fenced segments, applying `f` only to non-fenced parts.
 pub(crate) fn transform_outside_fences(content: &str, mut f: impl FnMut(&str) -> String) -> String {
     transform_lines_outside_fences(content, |_, line| f(line))
+}
+
+/// The lines that `transform_outside_fences` gives a pass, in order, for a
+/// reader that writes nothing: the lines of `content` that stand outside
+/// fences, without their line ends. A fence that is never closed is not
+/// reported here. The passes that write the note report it.
+pub(crate) fn lines_outside_fences(content: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut in_fence = false;
+    for whole in content.split_inclusive('\n') {
+        let line = match whole.strip_suffix('\n') {
+            Some(line) => line.strip_suffix('\r').unwrap_or(line),
+            None => whole,
+        };
+        if line.starts_with("```") {
+            in_fence = !in_fence;
+        } else if !in_fence {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 /// `transform_outside_fences` for a pass that has to know where its line
@@ -728,12 +749,12 @@ enum Part {
 /// One embed of a note on a line: `![[Note]]`, `![[Note#Heading]]` or
 /// `![[Note#^block-id]]`, or one of the last two without the name of a
 /// note, for a part of the note it is written in.
-struct NoteEmbed<'l> {
+pub(crate) struct NoteEmbed<'l> {
     /// Where it stands in its line.
-    range: std::ops::Range<usize>,
+    pub(crate) range: std::ops::Range<usize>,
     /// The name of the note as it stands in the line. `None` names the note
     /// the embed is written in.
-    name: Option<&'l str>,
+    pub(crate) name: Option<&'l str>,
     block: Option<&'l str>,
     heading: Option<&'l str>,
 }
@@ -743,7 +764,7 @@ struct NoteEmbed<'l> {
 /// An embed with a name is what the catalog's check reads
 /// (`TRANSCLUSION_RE`), match for match. An embed without a name counts
 /// only where it shares no character with one of those.
-fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
+pub(crate) fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
     let mut embeds: Vec<NoteEmbed<'_>> = TRANSCLUSION_RE
         .captures_iter(line)
         .filter_map(|caps| {
@@ -2091,6 +2112,7 @@ mod tests {
             name_map: [("Target".to_string(), 0)].into(),
             heading_map: [("Target".to_string(), Vec::new())].into(),
             block_map: [("Target".to_string(), Default::default())].into(),
+            drafts: Vec::new(),
         }
     }
 
@@ -2192,6 +2214,7 @@ mod tests {
                 ("Own".to_string(), Default::default()),
             ]
             .into(),
+            drafts: Vec::new(),
         }
     }
 
@@ -2594,6 +2617,28 @@ mod tests {
             assert_eq!(with_places, without, "{content:?}");
             let seen: Vec<String> = seen.into_iter().map(|(_, line)| line).collect();
             assert_eq!(seen, lines, "{content:?}");
+        }
+    }
+
+    #[test]
+    fn test_a_reader_gets_the_lines_that_a_pass_gets() {
+        for content in [
+            "하나\n둘 셋\n\n넷",
+            "하나\r\n둘\r\n",
+            "앞\n```js\ncode\n```\n뒤\n",
+            "앞\n```js title\ncode\n```",
+            "앞\n```\n닫지 않은 울타리\n끝",
+            "앞\n   ```\n들여 쓴 울타리의 줄\n   ```\n뒤",
+            "앞\n~~~\n물결 울타리의 줄\n~~~\n뒤",
+            "한 줄",
+            "",
+        ] {
+            let mut given = Vec::new();
+            transform_outside_fences(content, |line| {
+                given.push(line.to_string());
+                line.to_string()
+            });
+            assert_eq!(lines_outside_fences(content), given, "{content:?}");
         }
     }
 

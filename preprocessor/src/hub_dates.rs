@@ -225,6 +225,7 @@ mod tests {
             name_map,
             heading_map: HashMap::new(),
             block_map: HashMap::new(),
+            drafts: Vec::new(),
         }
     }
 

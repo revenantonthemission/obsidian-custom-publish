@@ -291,13 +291,14 @@ fn embedding_a_site_page_is_reported_under_every_spelling_of_its_name() {
         assert_eq!(codes, [DiagnosticCode::Pub009], "{embed}");
     }
 
-    // A name with folders that are not the page's folders embeds nothing,
-    // in the check and in the transform alike.
-    assert!(
-        PublicationCatalog::build(make_index(vec![
-            page("about", "소개.\n"),
-            post("p1", "![[elsewhere/T about]]\n"),
-        ]))
-        .is_ok()
-    );
+    // A name with folders that are not the page's folders names no note, in
+    // the check and in the transform alike: it is not an embed of the page.
+    // It stops the run as an embed of a note that is not there.
+    let diags = PublicationCatalog::build(make_index(vec![
+        page("about", "소개.\n"),
+        post("p1", "![[elsewhere/T about]]\n"),
+    ]))
+    .expect_err("an embed of a note that is not there");
+    let codes: Vec<DiagnosticCode> = diags.iter().map(|d| d.code).collect();
+    assert_eq!(codes, [DiagnosticCode::Pub010]);
 }

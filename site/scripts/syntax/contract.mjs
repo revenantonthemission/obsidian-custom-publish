@@ -20,6 +20,14 @@
 //                  fails and asks for the row to be moved to 'same', so the
 //                  list of gaps can only shrink, and never silently.
 //
+// A row with `stops` holds a note that the build must refuse (the owner's
+// decisions of 2026-12-26: a link to a note that is not there, and what a
+// static site cannot show). Such a note would stop the run for every other
+// row, so the judge leaves it out of the vault it publishes and publishes
+// that vault a second time with the one note added: the run must end with
+// exit 1, say what the row's patterns expect, name no other note, and write
+// nothing.
+//
 // Moving a row from 'same' to 'gap', deleting a row or loosening its checks
 // weakens the check: say so in the pull request's title (AGENTS.md, "테스트").
 //
@@ -75,6 +83,7 @@ export const SUPPORT_NOTES = Object.freeze([
   'Code Section Note.md',
   'Comment Link Target.md',
   'Commented Note.md',
+  'Drafts/초안 노트.md',
   'Embed Depth 1.md',
   'Embed Depth 2.md',
   'Embed Depth 3.md',
@@ -133,6 +142,9 @@ export function hiddenMarker(id) {
  *   json      checks on a JSON file the preprocessor wrote: the array at
  *             `field` must hold every `includes` and none of `excludes`
  *   warns     patterns the preprocessor's stderr must match
+ *   stops     patterns the stderr of a run with this note must match, a run
+ *             that ends with exit 1 and writes nothing (see above). A row
+ *             with `stops` carries no other check
  *   source    patterns the note's own text must match: what the row is about
  *             when an editor could remove it unseen (white space at the end
  *             of a line) and the row would then pass without testing it
@@ -449,10 +461,8 @@ export const rows = Object.freeze([
     family: '링크',
     name: '없는 노트로 가는 링크',
     kind: 'policy',
-    status: 'gap',
-    today: '표시 없이 보통 글자로 나오고, 빌드가 알리지 않습니다.',
-    html: [/없는 노트/, /class="[^"]*unresolved|data-unresolved/],
-    noHtml: [/\[\[/],
+    status: 'same',
+    stops: [/^PUB010 .*\bd17\.md: link names no published note: \[\[없는 노트\]\]$/m],
   },
   {
     id: 'd18',
@@ -597,12 +607,10 @@ export const rows = Object.freeze([
   {
     id: 'd33',
     family: '링크',
-    name: '공개되지 않은 노트로 가는 [글](노트.md)는 파일 이름을 내보내지 않음',
+    name: '공개되지 않은 노트로 가는 [글](노트.md)',
     kind: 'policy',
     status: 'same',
-    html: [/표시 글/],
-    noHtml: [/href="[^"]*\.md/],
-    hides: true,
+    stops: [/^PUB010 .*\bd33\.md: link names no published note: \[…\]\(비공개\/[a-z]+\.md\)$/m],
   },
   {
     id: 'd34',
@@ -657,8 +665,7 @@ export const rows = Object.freeze([
     name: '폴더가 맞지 않는 경로 [[다른 폴더/노트]]는 그 노트가 아님',
     kind: 'core',
     status: 'same',
-    html: [/없는 폴더\/Target Note/],
-    noHtml: [/href="\/posts\/target-note/],
+    stops: [/^PUB010 .*\bd39\.md: link names no published note: \[\[없는 폴더\/Target Note\]\]$/m],
   },
   {
     id: 'd40',
@@ -681,6 +688,31 @@ export const rows = Object.freeze([
     html: [/<a href="\/posts\/target-note\/?">/],
     text: [/a < b/],
     noText: [/&lt;/],
+  },
+  {
+    id: 'd42',
+    family: '링크',
+    name: '초안 폴더(Drafts)에 있는 노트로 가는 링크: 빌드가 알리고 글자로 보임',
+    kind: 'policy',
+    status: 'same',
+    warns: [
+      /^warning: .*\bd42\.md: link to a draft: \[\[초안 노트\]\] in 1 place; the site shows it as its words$/m,
+    ],
+    html: [/^<p>초안 노트<\/p>\s*$/],
+    noHtml: [/<a /],
+  },
+  {
+    id: 'd43',
+    family: '링크',
+    name: '백슬래시로 막은 \\[[노트]] 는 글자',
+    kind: 'core',
+    status: 'gap',
+    restsOn: ['known'],
+    today:
+      '링크로 읽습니다. 링크의 태그가 글자로 보이고, 이름이 가리키는 노트가 없으면 발행이 멈춥니다.',
+    text: [/\[\[Target Note\]\]/],
+    noText: [/<a href/],
+    noHtml: [/<a href="\/posts\/target-note/],
   },
 
   // ── 임베드
@@ -800,21 +832,21 @@ export const rows = Object.freeze([
     id: 'e14',
     family: '임베드',
     name: '캔버스 ![[보드.canvas]]',
-    kind: 'core',
-    status: 'gap',
-    today: '파일 이름 글자만 나옵니다.',
-    html: [/class="[^"]*canvas/],
-    noHtml: [/^\s*<p>Board\.canvas<\/p>\s*$/],
+    kind: 'policy',
+    status: 'same',
+    stops: [
+      /^PUB011 .*\be14\.md: embed of a canvas, which the site cannot show: !\[\[Board\.canvas\]\]$/m,
+    ],
   },
   {
     id: 'e15',
     family: '임베드',
     name: '베이스 ![[표.base]]',
-    kind: 'core',
-    status: 'gap',
-    today: '파일 이름 글자만 나옵니다.',
-    html: [/class="[^"]*base/],
-    noHtml: [/^\s*<p>Books\.base<\/p>\s*$/],
+    kind: 'policy',
+    status: 'same',
+    stops: [
+      /^PUB011 .*\be15\.md: embed of a base, which the site cannot show: !\[\[Books\.base\]\]$/m,
+    ],
   },
   {
     id: 'e16',
@@ -895,18 +927,16 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '검색 결과 ```query',
     kind: 'policy',
-    status: 'gap',
-    today: '검색식이 코드 블록으로 보입니다.',
-    noHtml: [/<pre><code class="language-query"/],
+    status: 'same',
+    stops: [/^PUB011 .*\be24\.md: search query block \(```query\), which the site cannot show$/m],
   },
   {
     id: 'e25',
     family: '임베드',
     name: '베이스 코드 블록 ```base',
     kind: 'policy',
-    status: 'gap',
-    today: '설정 글이 코드 블록으로 보입니다.',
-    noHtml: [/<pre><code class="language-base"/],
+    status: 'same',
+    stops: [/^PUB011 .*\be25\.md: Bases block \(```base\), which the site cannot show$/m],
   },
   {
     id: 'e26',
@@ -1161,6 +1191,33 @@ export const rows = Object.freeze([
     html: [
       /^<p>앞 글<\/p>\s*<p>가져온 첫 문단이에요\.<\/p>\s*<p>가져온 둘째 문단이에요\.<\/p>\s*<ul>\s*<li>가져온 항목<\/li>\s*<\/ul>\s*<p>뒤 글<\/p>\s*$/,
     ],
+  },
+  {
+    id: 'e50',
+    family: '임베드',
+    name: '없는 노트 임베드 ![[없는 노트]]',
+    kind: 'policy',
+    status: 'same',
+    stops: [/^PUB010 .*\be50\.md: embed names no published note: !\[\[없는 노트\]\]$/m],
+  },
+  {
+    id: 'e52',
+    family: '임베드',
+    name: '초안 폴더(Drafts)에 있는 노트 임베드 ![[초안 노트]]',
+    kind: 'policy',
+    status: 'same',
+    stops: [/^PUB010 .*\be52\.md: embed names no published note: !\[\[초안 노트\]\]$/m],
+  },
+  {
+    id: 'e51',
+    family: '임베드',
+    name: '이름 뒤에 막대가 붙은 노트 임베드 ![[노트|글]]',
+    kind: 'core',
+    status: 'gap',
+    restsOn: ['known'],
+    today: '노트를 가져오지 않고 `노트|글`이 글자로 나옵니다. 빌드가 알리지 않습니다.',
+    html: [/대상 노트의 첫 문단/],
+    noHtml: [/Target Note\|/],
   },
 
   // ── 블록 ID

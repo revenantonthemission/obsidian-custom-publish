@@ -17,6 +17,7 @@ pub mod preview;
 pub mod related;
 pub mod scanner;
 pub mod search;
+pub mod stops;
 pub mod syntax;
 pub mod transform;
 pub mod types;

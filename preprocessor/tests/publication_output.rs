@@ -558,6 +558,7 @@ fn reindex(posts: Vec<PostMeta>, like: &VaultIndex) -> VaultIndex {
         name_map,
         heading_map: like.heading_map.clone(),
         block_map: like.block_map.clone(),
+        drafts: Vec::new(),
     }
 }
 

@@ -14,9 +14,10 @@ use tempfile::TempDir;
 
 const REPORT: &str = "run-report.json";
 
-const KINDS: [&str; 7] = [
+const KINDS: [&str; 8] = [
     "attachment",
     "diagram",
+    "draft-link",
     "embed",
     "heading",
     "hidden-rest",
@@ -88,7 +89,7 @@ fn warning_lines(run: &Output) -> Vec<String> {
         .collect()
 }
 
-/// A vault that draws one warning of five kinds, and two of `plugin-syntax`.
+/// A vault that draws one warning of six kinds, and two of `plugin-syntax`.
 fn vault_with_warnings() -> Vault {
     let v = vault();
     put(&v.notes, "Target.md", &note("## 있는 제목\n\n본문.\n"));
@@ -106,6 +107,9 @@ fn vault_with_warnings() -> Vault {
     put(&v.notes, "Link.md", &note("[[Target#없는 제목]] 참조.\n"));
     // embed: a note that embeds itself.
     put(&v.notes, "Loop.md", &note("앞.\n\n![[Loop]]\n"));
+    // draft-link: a link to a note that waits in `Drafts`.
+    put(&v.notes, "Later.md", &note("곧: [[Waiting]]\n"));
+    put(&v.notes, "Drafts/Waiting.md", "쓰는 중.\n");
     // source: two posts with one slug.
     put(&v.notes, "a/Same.md", &note("하나.\n"));
     put(&v.notes, "b/Same.md", &note("둘.\n"));
@@ -143,6 +147,7 @@ fn the_report_is_the_schema_number_and_the_counts_and_nothing_else() {
   "warnings": {
     "attachment": 0,
     "diagram": 0,
+    "draft-link": 0,
     "embed": 0,
     "heading": 0,
     "hidden-rest": 0,
@@ -164,6 +169,7 @@ fn every_warning_line_is_counted_under_its_kind() {
     let expected: BTreeMap<String, u64> = [
         ("attachment", 1),
         ("diagram", 0),
+        ("draft-link", 1),
         ("embed", 1),
         ("heading", 1),
         ("hidden-rest", 1),

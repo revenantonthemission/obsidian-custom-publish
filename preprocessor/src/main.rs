@@ -88,6 +88,11 @@ fn main() -> anyhow::Result<()> {
     for warning in &scanned.plugin_syntax {
         warnings::warn(Kind::PluginSyntax, warning);
     }
+    // Links to notes that wait in `Drafts`, which the site shows as their
+    // words. They come alive when the draft is published.
+    for warning in scanned.catalog.draft_link_warnings() {
+        warnings::warn(Kind::DraftLink, warning);
+    }
 
     println!("Writing output to {:?}", cli.output);
     let summary = match write_output(&scanned.catalog, &folders.output) {

@@ -52,6 +52,17 @@ pub struct PostMeta {
     pub raw_content: String,
 }
 
+/// A note that waits in a `Drafts` folder of a folder the run reads, known
+/// by its directory entry alone: its name and where it lies. The run never
+/// opens the file (`walker::draft_notes`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DraftNote {
+    /// The file name without `.md`, composed (NFC), as a link writes it.
+    pub name: String,
+    /// The path of the file, for a link that writes folders.
+    pub file_path: PathBuf,
+}
+
 #[derive(Debug)]
 pub struct VaultIndex {
     pub posts: Vec<PostMeta>,
@@ -63,6 +74,12 @@ pub struct VaultIndex {
     pub heading_map: HashMap<String, Vec<String>>,
     /// title -> (block_id -> paragraph text without the ^block-id annotation)
     pub block_map: HashMap<String, HashMap<String, String>>,
+    /// The notes that wait in `Drafts`, by name alone. One question is asked
+    /// of them: whether a link that names no published note names a draft
+    /// (`names_draft`). Such a link is published as its words and warned
+    /// about; it does not stop the run (`stops.rs`). Nothing is published,
+    /// linked or listed from here.
+    pub drafts: Vec<DraftNote>,
 }
 
 impl VaultIndex {
@@ -101,6 +118,28 @@ impl VaultIndex {
             }
         };
         in_folders(&self.posts[idx].file_path, &parts).then_some(idx)
+    }
+
+    /// Whether `written` names a note that waits in `Drafts`.
+    ///
+    /// The name is read as `resolve_name` reads it: with or without `.md`,
+    /// with or without the folders in front, without regard to case. Asked
+    /// for a name that no published note has; a published note always comes
+    /// first, as it does in Obsidian for a link without folders.
+    pub fn names_draft(&self, written: &str) -> bool {
+        let path = strip_md(written.trim());
+        let mut parts: Vec<&str> = path
+            .split('/')
+            .map(str::trim)
+            .filter(|part| !matches!(*part, "" | "." | ".."))
+            .collect();
+        let Some(name) = parts.pop() else {
+            return false;
+        };
+        let folded = name.to_lowercase();
+        self.drafts.iter().any(|draft| {
+            draft.name.to_lowercase() == folded && in_folders(&draft.file_path, &parts)
+        })
     }
 }
 
@@ -214,7 +253,59 @@ mod tests {
             name_map,
             heading_map: HashMap::new(),
             block_map: HashMap::new(),
+            drafts: Vec::new(),
         }
+    }
+
+    /// The index above with two drafts.
+    fn index_with_drafts() -> VaultIndex {
+        let draft = |name: &str, path: &str| DraftNote {
+            name: name.to_string(),
+            file_path: PathBuf::from(path),
+        };
+        VaultIndex {
+            drafts: vec![
+                draft("Waiting", "/vault/Areas/Notes/Drafts/Waiting.md"),
+                draft("초안 글", "/vault/Areas/Notes/묶음/Drafts/초안 글.md"),
+            ],
+            ..index()
+        }
+    }
+
+    #[test]
+    fn a_draft_is_named_as_a_note_is() {
+        let index = index_with_drafts();
+        for name in [
+            "Waiting",
+            " waiting ",
+            "WAITING.md",
+            "Drafts/Waiting",
+            "Areas/Notes/Drafts/Waiting.md",
+            "./Drafts/Waiting",
+            "초안 글",
+            "묶음/Drafts/초안 글",
+        ] {
+            assert!(index.names_draft(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn what_no_draft_is_named_by() {
+        let with_drafts = index_with_drafts();
+        for name in [
+            "",
+            ".md",
+            "Drafts/",
+            "Waiting 2",
+            "Other/Waiting",
+            "묶음/Waiting",
+            "Waiting.png",
+            // A published note is not a draft.
+            "Target Note",
+        ] {
+            assert!(!with_drafts.names_draft(name), "{name:?}");
+        }
+        assert!(!index().names_draft("Waiting"), "an index without drafts");
     }
 
     #[test]

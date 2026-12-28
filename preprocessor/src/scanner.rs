@@ -10,7 +10,7 @@ use crate::code::CodeMask;
 use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
-use crate::walker::{skipped_link_warning, walk_markdown};
+use crate::walker::{draft_notes, skipped_link_warning, walk_markdown};
 use crate::warnings::{self, Kind};
 
 /// Raw frontmatter as it appears in the YAML block.
@@ -244,10 +244,13 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
 
     let mut walked = Vec::new();
     let mut skipped_links = Vec::new();
+    let mut drafts = Vec::new();
     for (root, source) in roots {
         let (files, links) = walk_markdown(root)?;
         skipped_links.extend(links);
         walked.push((root, source, files));
+        // By name alone: no draft is opened (`walker::draft_notes`).
+        drafts.extend(draft_notes(root)?);
     }
     if report_links {
         for link in &skipped_links {
@@ -283,8 +286,10 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .flat_map(|n| n.plugin_syntax.iter().cloned())
         .collect();
+    let mut index = build_index(notes_read);
+    index.drafts = drafts;
     Ok(ScanOutcome {
-        index: build_index(notes_read),
+        index,
         skipped_links,
         hidden_rest_warnings,
         plugin_syntax_warnings,
@@ -449,6 +454,7 @@ fn build_index(mut notes: Vec<ScannedNote>) -> VaultIndex {
         name_map,
         heading_map,
         block_map,
+        drafts: Vec::new(),
     }
 }
 

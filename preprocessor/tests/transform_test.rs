@@ -63,15 +63,25 @@ fn test_footnotes_preserved() {
     assert!(result.contains("[^tlb-flush]"));
 }
 
+/// The transform writes a link to a note that is not there as its words. A
+/// publishing run does not get this far with such a link: the catalog stops
+/// it (PUB010), so the fixture vault holds none. The transform keeps the
+/// rule for text that it reads without the catalog.
 #[test]
 fn test_unresolved_wikilinks_become_plain_text() {
-    let index = fixture_setup();
-    let post_idx = index.slug_map["post-with-links"];
-    let result = transform_content(&index, post_idx);
-    // Should not contain [[Nonexistent Page]] as a wikilink
-    assert!(!result.contains("[[Nonexistent Page]]"));
-    // Should contain the text without brackets
-    assert!(result.contains("Nonexistent Page"));
+    let vault = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        vault.path().join("Note.md"),
+        "---\npublished: 2025-02-10\n---\nIt also has a [[Nonexistent Page]] link.\n",
+    )
+    .unwrap();
+    let index = scan_vault(vault.path()).unwrap();
+    let result = transform_content(&index, index.slug_map["note"]);
+    assert!(!result.contains("[["), "{result}");
+    assert!(
+        result.contains("It also has a Nonexistent Page link."),
+        "{result}"
+    );
 }
 
 #[test]
