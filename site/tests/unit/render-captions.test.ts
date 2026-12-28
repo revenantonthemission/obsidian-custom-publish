@@ -78,7 +78,7 @@ describe('a captioned image alone on a line of its paragraph', () => {
 
   test('the lines above and below the image are paragraphs around the figure', async () => {
     expect(await render('앞 줄\n![그림 가](/assets/a.png)\n뒷줄 하나\n뒷줄 둘\n')).toMatch(
-      new RegExp(`^<p>앞 줄</p>${figure('a', '그림 가')}<p>뒷줄 하나뒷줄 둘</p>$`)
+      new RegExp(`^<p>앞 줄</p>${figure('a', '그림 가')}<p>뒷줄 하나<br>뒷줄 둘</p>$`)
     );
   });
 
@@ -117,23 +117,23 @@ describe('a captioned image alone on a line of its paragraph', () => {
 
   test('an image without a caption stays in its paragraph', async () => {
     const html = await render('![](/assets/a.png)\n다음 줄\n');
-    expect(html).toMatch(/^<p><img [^>]*>다음 줄<\/p>$/);
+    expect(html).toMatch(/^<p><img [^>]*><br>다음 줄<\/p>$/);
     expect(html).not.toContain('<figure');
   });
 
   test('an image with other text on its line stays in the paragraph', async () => {
     const html = await render('앞 글 ![그림 가](/assets/a.png)\n다음 줄\n');
-    expect(html).toMatch(/^<p>앞 글 <img [^>]*alt="그림 가"[^>]*>다음 줄<\/p>$/);
+    expect(html).toMatch(/^<p>앞 글 <img [^>]*alt="그림 가"[^>]*><br>다음 줄<\/p>$/);
     expect(html).not.toContain('<figure');
   });
 
   test('a linked image alone on its line stays in the paragraph', async () => {
     const html = await render('[![그림 가](/assets/a.png)](https://example.com)\n다음 줄\n');
     expect(html).not.toContain('<figure');
-    expect(html).toMatch(/^<p><a href="https:\/\/example\.com"><img [^>]*><\/a>다음 줄<\/p>$/);
+    expect(html).toMatch(/^<p><a href="https:\/\/example\.com"><img [^>]*><\/a><br>다음 줄<\/p>$/);
   });
 
   test('a paragraph without such an image is left as it is', async () => {
-    expect(await render('첫 줄  \n둘째 줄\n셋째 줄\n')).toBe('<p>첫 줄<br>둘째 줄셋째 줄</p>');
+    expect(await render('첫 줄  \n둘째 줄\n셋째 줄\n')).toBe('<p>첫 줄<br>둘째 줄<br>셋째 줄</p>');
   });
 });
