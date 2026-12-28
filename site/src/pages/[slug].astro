@@ -11,7 +11,7 @@ export function getStaticPaths() {
 const { slug } = Astro.params;
 const meta = slug ? getSitePageMeta(slug) : null;
 if (!meta) return Astro.redirect('/404');
-const html = await renderMarkdown(getSitePageContent(meta.slug));
+const html = await renderMarkdown(getSitePageContent(meta.slug), { source: `pages/${meta.slug}` });
 ---
 
 <BaseLayout title={meta.title} surface="reading">
