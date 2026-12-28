@@ -115,6 +115,8 @@ curl -sI http://127.0.0.1:8080/ | head -1    # 여전히 블로그의 200
 
 `RUN_DEPLOY`를 꺼도 전처리 단계는 발행일이 없는 글에 날짜를 써 넣습니다. 볼트를 건드리지 않는 시험 실행은 아닙니다.
 
+야간 작업은 볼트를 읽기 전에 `just verify`를 돌립니다(브라우저 검사 포함, [verification.md](verification.md)의 "Mac의 야간 판정"). 그래서 Jenkins의 PATH에 `just`와 `.node-version`과 같은 Node가 있어야 합니다. 위 plist 견본의 PATH가 1번에서 설치한 것을 가리킵니다. 브라우저 검사가 쓰는 브라우저는 작업이 처음 돌 때 스스로 받습니다(`npx playwright install`). 그 실행은 받는 만큼 오래 걸립니다.
+
 `brew upgrade jenkins`나 `openjdk@21` 갱신 뒤에는 plist가 8081인지 다시 봅니다.
 
 ## 6. Alloy
