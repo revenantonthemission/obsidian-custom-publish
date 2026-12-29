@@ -76,7 +76,7 @@ git ls-remote --tags https://github.com/actions/setup-node | tail
 
 ## Node 버전
 
-`.node-version`이 유일한 기록입니다. 지금 값은 `24.14.0`입니다.
+`.node-version`이 유일한 기록입니다. 지금 값은 `24.24.0`입니다(2026-12-29의 변경 창에서 `24.14.0`에서 올렸습니다. 그 사이에 보안 릴리스가 여섯 번 있었습니다).
 
 수동 접근성 검토 기록의 지문에는 Node, Astro, Vite, Playwright, axe의 정확한 버전이 들어갑니다. 2026-12-22에 같은 커밋을 Node 24.14.0과 24.24.0으로 돌렸을 때, 뒤쪽만 마지막 기록 대조에서 실패했습니다(`MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE`). 패치 버전만 달라도 실패합니다.
 
@@ -92,7 +92,7 @@ Node 보안 패치를 포함해, 올리는 일은 변경 창에서만 합니다.
 1. `.node-version`을 고칩니다.
 2. `/resume`과 `/portfolio`의 16개 상태를 다시 검토해 새 검토 기록을 같은 PR에 넣습니다(`docs/ops/accessibility-review-template.md`).
 3. Actions의 `verify-macos`가 통과하는지 봅니다.
-4. 병합한 날 Mac의 Node를 같은 값으로 바꾸고, launchd 설정의 Node 경로도 함께 바꿉니다(`docs/ops/mac-mini-restore.md`).
+4. 병합한 날 Mac의 Node를 같은 값으로 바꾸고, launchd 설정의 Node 경로도 함께 바꿉니다. 전역으로 깐 `mmdc`도 새 Node로 옮깁니다(`docs/ops/mac-mini-restore.md`의 "Node를 올릴 때").
 
 의존성을 자동으로 올리는 PR은 켜지 않습니다. 같은 이유입니다.
 
@@ -121,14 +121,21 @@ just verify
 
 GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 기록](#실측-기록)). Mac에서는 아직 재지 않았습니다. 빠르게 볼 때는 `just verify-fast`를 씁니다.
 
+터미널에서 직접 돌릴 때 알아 둘 것이 둘 있습니다.
+
+- 다이어그램을 그리는 `mmdc`는 브라우저를 `PUPPETEER_EXECUTABLE_PATH`에서 찾습니다. 이 값이 없거나 데스크톱 Chrome을 가리키면 시험 볼트 전처리가 `mmdc needs a browser`를 찍고 멈출 수 있습니다. `~/.cache/puppeteer/chrome-headless-shell/` 아래의 실행 파일을 가리키게 합니다. 야간 작업의 실제 전처리 단계가 고르는 것과 같습니다. Playwright는 이 변수를 읽지 않습니다.
+- 브라우저 검사는 Playwright가 내려받은 세 엔진을 씁니다. 운영체제가 그 빌드보다 새로우면 엔진이 열리지 않을 수 있습니다. 2026-12-29에 macOS 27에서 그랬습니다([실측 기록](#2026-12-29-macos-27과-도구를-올린-변경-창)).
+
 ## 실패를 읽는 법
 
 | 보이는 것 | 뜻 | 할 일 |
 | --- | --- | --- |
 | `check-node-version: ERROR: node … is running` | Node가 `.node-version`과 다름 | 적힌 버전으로 바꿈 |
 | `check-harness: …` | 작업 지침이 한 도구에만 다르게 읽히게 됨: 한 줄 파일에 다른 내용, 도구 전용 설정이나 하위 지침 파일, 지침 속의 도구나 모델 이름, 끊긴 링크 | 줄마다 적힌 대로 고침. 규칙은 `AGENTS.md`나 `harness/`로 옮김 |
-| `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름 | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
+| `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름. 기록 대조는 마지막 단계라서, 이 오류가 났다면 브라우저 테스트는 모두 통과한 것(테스트가 실패하면 `PLAYWRIGHT_VERIFICATION_FAILED`가 먼저 남) | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
 | `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 판정 |
+| `BROWSER_PREFLIGHT_TIMEOUT` (`startup.browser.preflight`) | 브라우저 검사를 시작하기 전에 세 엔진을 한 번씩 열어 보는 점검이 2분 안에 끝나지 않음. 어느 엔진인지는 적히지 않음(Playwright가 엔진 하나를 여는 데 주는 시간이 3분이라 점검의 제한이 먼저 걸림) | 세 엔진을 따로 열어 어느 것이 멈추는지 봄. 운영체제가 Playwright의 브라우저 빌드보다 새로우면 변경 창에서 Playwright를 올림 |
+| `N diagram render(s) failed`, `mmdc needs a browser` | 다이어그램용 브라우저를 띄우지 못함 | `PUPPETEER_EXECUTABLE_PATH`를 headless-shell로 맞춤("Mac에서 직접 돌리기") |
 | `link-sweep: … has no emitted target`, `N undeclared broken link(s)` | 빌드 결과에 끊긴 내부 링크 | 링크나 파일 이름을 고침. 일부러 둔 것이면 `site/scripts/crossunit/known-broken-links.json`에 선언 |
 | 작업이 15분쯤 기다리다 시작하지 못하고 취소됨 ("not acquired by Runner") | GitHub가 macOS 러너를 배정하지 못함 | 실패한 작업만 다시 실행. 코드의 문제가 아님 |
 
@@ -197,6 +204,61 @@ Node 22.24.0이 깔린 Linux 컨테이너에서 가드를 불렀습니다.
 | 위와 같고 `CI=true` | 다시 ERROR, 종료 코드 1 |
 
 Actions의 러너는 `.node-version`에 적힌 Node를 받으므로, 이 실패를 Actions에서 일으켜 보지는 않았습니다.
+
+### 2026-12-29: macOS 27과 도구를 올린 변경 창
+
+발행하는 Mac에서 `just verify`를 처음 돌렸습니다. 브라우저 검사가 시작 점검에서 멈췄습니다.
+
+| 본 것 | 결과 |
+| --- | --- |
+| Mac의 운영체제 | macOS 27.3.1 |
+| 시험 볼트 전처리, 단위와 속성 테스트, 빌드, 링크 검사, 교차 단위 검사 16건 | 통과 |
+| 브라우저 검사의 시작 점검 | `BROWSER_PREFLIGHT_TIMEOUT`(120초). 테스트는 하나도 시작하지 못함 |
+| 세 엔진을 따로 열어 봄 (두 번씩) | Chromium과 WebKit은 0.1~0.3초에 열림. Firefox는 두 번 다 100초 동안 열리지 않음 |
+| 멈춘 Firefox가 남긴 기록 | 샌드박스 확장 거부(`sandbox_extension_issue_file_to_process failed`)와 그래픽 오류(`RenderCompositorSWGL failed mapping default framebuffer`) |
+
+원인은 Playwright 1.61.1에 든 Firefox(빌드 1532)가 macOS 27에서 열리지 않는 것입니다. Playwright 저장소의 이슈 42082가 같은 두 줄을 증상으로 적었고, Chromium과 WebKit은 영향이 없다고 합니다. 여러 프로젝트가 Playwright 1.65부터 macOS 27에서 Firefox가 다시 열린다고 적었습니다. Actions의 `macos-26` 러너는 macOS 26이라 같은 코드가 통과했습니다. 러너 이미지를 macOS 27로 올리는 날에는 Playwright가 그 전에 올라가 있어야 합니다.
+
+올리기 전에 새 버전이 그 Mac에서 열리는지 먼저 봤습니다. 저장소 밖의 임시 폴더에 Playwright 1.66.1만 깔아 세 엔진을 두 번씩 열고 닫았습니다.
+
+| 엔진 (Playwright 1.66.1, macOS 27.3.1) | 첫 번째 | 두 번째 |
+| --- | --- | --- |
+| Chromium | 열고 닫음, 1.2초 | 0.1초 |
+| Firefox | 열고 닫음, 1.9초 | 0.6초 |
+| WebKit | 열고 닫음, 2.3초 | 0.2초 |
+
+그래서 변경 창을 열어 도구를 올렸습니다. 재검토를 부르는 변경은 한 창에 모으는 규칙에 따라 보안 패치와 Node도 함께 올렸습니다.
+
+| 올린 것 | 전 | 후 | 왜 |
+| --- | --- | --- | --- |
+| `@playwright/test` | 1.61.1 | 1.66.1 | macOS 27에서 Firefox가 열려야 함. Chromium 161, Firefox 162.0.1, WebKit 27.2가 들어 있음 |
+| `vite` | 8.3.5 | 8.3.8 | 치명 등급 권고 GHSA-p4f5-76q4-ffq7(네트워크에 드러난 개발 서버에서 원격 코드 실행). 발행된 사이트는 정적 파일이라 해당이 없고, 개발 서버를 띄우는 기계의 문제 |
+| `vitest`, `@vitest/coverage-v8` | 4.1.10 | 4.1.12 | 보통 등급 권고 둘(테스트 도구의 파일 읽기와 코드 주입) |
+| `parse5`, `hast-util-raw`, `hast-util-from-html` | 7.3.0, 9.1.0, 2.0.3 | 8.1.1, 9.2.2, 2.1.0 | 높음 등급 권고(HTML 해석기의 서비스 거부) |
+| `semver`, `fast-xml-parser` | | 패치 | 보통 등급 권고(정규식과 검사기가 긴 입력에서 느려짐) |
+| Node | 24.14.0 | 24.24.0 | 그 사이의 보안 릴리스 여섯 번. 블로그 서버가 이 Node로 돎 |
+
+`npm audit`의 권고는 22건(치명 1, 높음 5, 보통 12, 낮음 4)에서 13건(높음 2, 보통 7, 낮음 4)이 됐습니다. 남은 것은 깨지지 않게 올릴 수 있는 버전이 없는 것들입니다.
+
+| 남은 것 | 등급 | 어디서 오나 | 왜 두었나 |
+| --- | --- | --- | --- |
+| `domutils`, `css-what`, `css-select` | 높음, 보통 | `astro` 안의 `svgo` 4.1.0, `@astrojs/preact` 안쪽의 `node-html-parser` 6 | 둘 다 빌드 도구 안쪽의 패키지이고, 지은 사이트의 스크립트에는 들어가지 않음. 권고는 깊게 겹친 문서나 선택자로 일을 멈추게 하는 것과 선택자를 다시 적을 때의 CSS 주입. `svgo`와 `vite-prerender-plugin`은 최신 버전도 고쳐지기 전 버전을 요구함. npm이 내놓는 길은 `@astrojs/preact`를 4.0.3으로 내리는 것뿐 |
+| `katex` | 낮음 | 직접 의존성 | 0.18.2부터 고쳐졌지만 `rehype-katex`는 최신(7.0.1)도 0.16 대를 요구함. 권고는 이미 일어난 프로토타입 오염이 신뢰 제한을 비켜 가는 것 |
+| `astro` | 낮음, 보통 | 직접 의존성 | 낮음(동적 태그 이름의 속성 주입)은 7.4.5부터, 보통(`@astrojs/node`의 이미지 엔드포인트)은 7.4.7부터 고쳐짐. 이 사이트는 어댑터 없는 정적 출력(`output: 'static'`)이라 보통 쪽은 해당이 없고, 동적 태그 이름을 쓰는 곳은 찾지 못함. 올리면 바뀌는 범위가 커서(7.4.13은 안쪽 의존성이 크게 바뀌고, 7.5.4는 Vite 8.4와 새 번들러가 따라와 잠금 파일이 6천 줄 넘게 바뀜) 이 창에 넣지 않음 |
+
+`npm audit fix`를 그대로 돌리면 Astro가 7.5.4까지 올라갑니다. 그래서 올릴 패키지를 이름으로 짚었습니다(`npm update --package-lock-only <이름들>`).
+
+지은 결과를 올리기 전과 대조했습니다(시험 볼트, 같은 Node).
+
+| 대조한 것 | 결과 |
+| --- | --- |
+| 파일 수 | 239개로 같음 |
+| 40쪽 가운데 39쪽 | 스크립트 묶음 네 개의 파일 이름(해시)만 다름 |
+| 나머지 1쪽 (`post-with-code`) | 그것에 더해 표 안팎의 공백 위치만 다름. 공백을 빼면 같고 길이도 같음. 새 HTML 해석기가 표 안의 줄바꿈을 표 밖으로 옮기지 않음 |
+| 스크립트 묶음 | 셋은 크기가 같고, `client` 하나가 96바이트 늘어남 |
+| `just verify-fast` (Linux, Node 24.14.0, Playwright와 보안 패치까지) | 통과. 단위 1241건, 속성 36건, 40쪽 |
+
+이 변경 뒤에 달라지는 것이 하나 있습니다. 이력서 PDF를 새로 내는 명령(`resume:pdf --prepare`)은 설치된 Playwright의 버전을 적고, 영수증 검증은 그 값이 `site/src/lib/profile/resume-evidence.ts`의 `RESUME_TOOL_VERSIONS`(지금 `1.61.1`)와 같기를 요구합니다. 그래서 새 이력서 PDF는 그 상수를 올리는 변경과 함께 내야 합니다. 이미 낸 PDF와 그 기록은 그대로이고 사이트 빌드와 검증에는 영향이 없습니다.
 
 ### 아직 재지 않은 것
 

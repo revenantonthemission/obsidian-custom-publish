@@ -26,7 +26,7 @@ Mac을 초기화했거나 계정이 바뀌었을 때 rvnnt.dev 서빙, 매일 �
 ```zsh
 brew install git gh cloudflared rust just d2 typst openjdk@21
 # nvm을 설치한 뒤
-nvm install 24.14.0
+nvm install 24.24.0
 npm install -g @mermaid-js/mermaid-cli
 npx puppeteer browsers install chrome-headless-shell
 ```
@@ -42,7 +42,7 @@ Jenkins에 맡기지 않고 Mac에서 직접 전처리하려면 두 가지가 �
 
 ```zsh
 REPO=<clone한 폴더의 절대 경로>
-NODE_BIN="$HOME/.nvm/versions/node/v24.14.0/bin"
+NODE_BIN="$HOME/.nvm/versions/node/v24.24.0/bin"
 TUNNEL_ID=<cloudflared tunnel list에 나오는 obsidian-blog의 ID>
 render() {
   sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$REPO|g" \
@@ -52,6 +52,36 @@ mkdir -p ~/Library/LaunchAgents ~/Library/Logs ~/.cloudflared
 ```
 
 node 버전을 올리면 블로그와 Jenkins의 plist에 있는 경로도 함께 바꿉니다.
+
+### Node를 올릴 때
+
+`.node-version`을 올리는 변경이 병합된 날에 합니다. 2026-12-29에 적었고, 이 Mac에서 아직 해 보지 않은 순서입니다.
+
+1. 새 Node를 깔면서 전역 패키지를 옮깁니다. `mmdc`는 Node 버전마다 따로 깔리는 전역 패키지입니다. 옮기지 않으면 새 경로에 `mmdc`가 없어 야간 작업이 다이어그램을 그리지 못하고 발행이 멈춥니다.
+
+   ```zsh
+   nvm install --reinstall-packages-from=<옛 버전> <새 버전>
+   "$HOME/.nvm/versions/node/v<새 버전>/bin/mmdc" --version
+   ```
+
+   둘째 줄이 버전을 찍지 않으면 옮겨지지 않은 것입니다. 새 Node를 쓰는 셸에서 `npm install -g @mermaid-js/mermaid-cli@<옛 Node에 깔린 버전>`으로 깝니다. 같은 버전으로 깔아야 그림이 달라지지 않습니다.
+
+2. 위의 `NODE_BIN`을 새 버전의 경로로 정하고, 블로그와 Jenkins의 plist를 다시 만들어 다시 올립니다. plist 파일을 바꾼 뒤에는 내렸다가 올려야 새 내용이 적용됩니다. Jenkins는 돌고 있는 작업이 없을 때 합니다.
+
+   ```zsh
+   render "$REPO/ops/mac/launchd/dev.rvnnt.blog.plist" > ~/Library/LaunchAgents/dev.rvnnt.blog.plist
+   launchctl bootout gui/$UID/dev.rvnnt.blog
+   launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.rvnnt.blog.plist
+   curl -sI http://127.0.0.1:8080/ | head -1    # 200
+
+   render "$REPO/ops/mac/launchd/homebrew.mxcl.jenkins.plist" > ~/Library/LaunchAgents/homebrew.mxcl.jenkins.plist
+   launchctl bootout gui/$UID/homebrew.mxcl.jenkins
+   launchctl bootstrap gui/$UID ~/Library/LaunchAgents/homebrew.mxcl.jenkins.plist
+   ```
+
+3. 밖에서 사이트가 열리는지 보고(`curl -sI https://rvnnt.dev/ | head -1`), 다음 야간 발행 뒤 `/build.json`의 시각이 바뀌었는지 봅니다.
+
+옛 버전의 Node는 지우지 않아도 됩니다. 되돌릴 때는 `NODE_BIN`을 옛 경로로 정하고 2번을 다시 합니다.
 
 ## 2. 블로그 서버
 
