@@ -49,6 +49,10 @@ pipeline {
                         // different materializer version wrote, so start every
                         // run from fresh .generated/ output, like node_modules.
                         sh 'cd site && rm -rf .generated && npm ci'
+                        // The browser checks in Verify need the browsers of the
+                        // Playwright version the lock file pins. This downloads
+                        // them once per version and does nothing after that.
+                        sh 'cd site && npx playwright install'
                     }
                 }
                 stage('cargo build') {
@@ -60,17 +64,30 @@ pipeline {
         }
 
         stage('Verify') {
+            options {
+                // A browser that hangs must not hold the nightly publish, or
+                // the runs queued behind it, forever. The hosted macOS runner
+                // finished the same recipe in 9 to 17 minutes.
+                timeout(time: 45, unit: 'MINUTES')
+            }
             steps {
-                sh 'cargo test --release --manifest-path preprocessor/Cargo.toml'
-                // A fresh workspace has no content/ before Preprocess, and the
-                // isolated Astro build inside test:unit reads the posts and
-                // search-index.json / nav-tree.json copied from site/public.
-                // Materialize them from the fixture pair first (no vault
-                // stamping), the same inputs as the local gate; the real
-                // Preprocess stage overwrites them later.
-                sh './preprocessor/target/release/obsidian-press ./fixtures/vault/Notes ./content --pages ./fixtures/vault/Pages'
-                sh 'cp content/search-index.json content/graph.json content/previews.json content/nav-tree.json site/public/'
-                sh 'cd site && npm run test:unit && npm run test:pbt'
+                // Everything a merge is judged on, from the one recipe that
+                // defines it (docs/ops/verification.md): Rust, unit and
+                // property tests, a fixture build, the internal link sweep,
+                // the no-JS checks and the end-to-end browser suite. The
+                // owner moved the browser checks here from the hosted macOS
+                // runner (2026-12-28), so a failure stops this night's
+                // publish before the vault is read.
+                //
+                // It reads the fixture vault only and stamps nothing. It
+                // leaves fixture output in content/ and site/public/, a test
+                // post of its own in content/, and its own build in
+                // site/dist/. The Preprocess stage below clears every managed
+                // folder of content/ before it writes the real posts, and
+                // Build Site rebuilds site/dist/. Keep this stage before
+                // Preprocess: site/tests/unit/nightly-verify-order.test.ts
+                // fails if anything puts fixture output after the real run.
+                sh 'just verify --trace off'
             }
             post {
                 failure {
