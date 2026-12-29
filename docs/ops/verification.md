@@ -131,7 +131,7 @@ Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러�
 ### 옮기는 순서
 
 1. (됨, 2026-12-29) 소유자가 Mac의 새로 받은 사본에서 `just verify`가 끝까지 통과하는 것을 봤습니다. 처음에는 macOS 27에서 Firefox가 열리지 않아 멈췄고, 변경 창에서 Playwright를 올린 뒤에 통과했습니다([기록](#2026-12-29-macos-27과-도구를-올린-변경-창)).
-2. 소유자가 Jenkins가 쓰는 Node를 `.node-version`과 같게 맞춥니다(launchd 설정의 Node 경로, `mac-mini-restore.md`의 "Node를 올릴 때"). 이 변경을 병합하기 전에 마칩니다. 맞지 않으면 병합한 날 밤의 Verify 단계가 첫 줄에서 멈춥니다.
+2. (됨, 2026-12-29) 소유자가 Jenkins가 쓰는 Node를 `.node-version`과 같게 맞췄습니다(launchd 설정의 Node 경로, `mac-mini-restore.md`의 "Node를 올릴 때"). 이 변경을 병합하기 전에 마쳐야 하는 일입니다. 맞지 않으면 병합한 날 밤의 Verify 단계가 첫 줄에서 멈춥니다.
 3. 이 변경을 병합합니다. 병합한 날 밤부터 적용됩니다. 그 전에 Jenkins에서 `RUN_DEPLOY`를 끄고 한 번 돌려 보면 발행 없이 검증부터 빌드까지 확인할 수 있습니다. 다만 그 실행도 전처리 단계에서 발행일이 없는 글에 날짜를 씁니다.
 4. 야간 작업이 한 번 통과하면, 변경 창에서 `.github/workflows/verify.yml`의 `verify-macos`를 빼고 지침 문서의 판정 설명을 고칩니다. 그때까지는 Actions의 macOS 작업도 그대로 돕니다.
 
