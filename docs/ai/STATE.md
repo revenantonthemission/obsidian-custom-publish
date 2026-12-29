@@ -4,7 +4,7 @@
 
 단계나 관문의 상태를 바꾸는 PR이 이 문서를 함께 고칩니다.
 
-마지막 갱신: 2026-12-26
+마지막 갱신: 2026-12-29
 
 ## 하고 있는 일
 
@@ -105,7 +105,13 @@
    - 발행을 멈추는 규칙: 병합(2026-12-28) 뒤 첫 야간 발행이 멈추지 않았는지 `/build.json`의 `builtAt`으로 봅니다. 병합 전날 소유자가 실제 볼트에서 걸리는 곳이 없는 것을 봤습니다. 그 뒤에 쓴 글에 없는 노트로 가는 링크가 생기면 그날 밤 발행이 멈춥니다([monitoring.md](../ops/monitoring.md)의 "발행이 글 때문에 멈췄을 때").
 2. 관문 3: 작업 지침이 `develop`에 병합됐습니다. 쓰는 AI 도구마다 [harness/adapters/README.md](../../harness/adapters/README.md)의 "붙었는지 확인하기"를 한 번 하고 그 표에 날짜를 적습니다.
 3. 결정 기록 폴더(`docs/decisions/`)를 만들고 이미 내린 결정을 옮겨 적습니다.
-4. 관문 4를 켜기 전에 정합니다: macOS 러너가 배정되지 않아 `verify-macos`가 취소됐을 때의 병합 절차. 하루에 9번 가운데 3번 있었습니다. 배경과 고를 수 있는 길은 [verification.md](../ops/verification.md)의 "실측 기록"과 "아직 판정에 들어가지 않은 것"에 있습니다.
+4. 브라우저 검사의 자리와 변경 창(도구 올리기). macOS 러너가 배정되지 않아 `verify-macos`가 취소되는 일이 잦아서(배경은 [verification.md](../ops/verification.md)의 "실측 기록"), 소유자가 2026-12-28에 브라우저 검사(E2E)를 GitHub의 macOS 러너 대신 발행하는 Mac의 야간 작업에서 발행 전에 돌리기로 정했습니다. 그 Mac에서 `just verify`를 돌려 보니 macOS 27에서 Playwright 1.61.1의 Firefox가 열리지 않아 브라우저 검사가 시작되지 못했습니다. 그래서 소유자가 2026-12-29에 변경 창을 열었습니다. 범위는 Playwright 1.66.1, 고친 버전이 있는 보안 패치, Node 24.24.0입니다. 무엇을 올렸고 무엇이 남았는지는 verification.md의 "2026-12-29" 기록에 있습니다. 순서는 이렇습니다.
+   1. 도구를 올리는 변경 창 PR을 엽니다. 새 Playwright의 Firefox가 그 Mac에서 열리는 것을 먼저 봅니다(저장소 밖의 임시 폴더에 새 버전만 깔아 세 엔진을 열어 봅니다).
+   2. 소유자가 새 Node와 새 의존성으로 16개 상태를 다시 검토해 새 기록(`site/verification/profile/manual-web-accessibility.json`)을 같은 PR에 넣습니다. 절차는 [accessibility-review-template.md](../ops/accessibility-review-template.md)와 verification.md의 "Node를 올리는 절차"에 있습니다. 그 전까지 `verify-macos`는 기록 대조에서 실패합니다(`MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE`). 고칠 실패가 아니고, 기록이 들어오면 통과해야 합니다. 기록 대조는 마지막 단계라서 이 오류는 브라우저 테스트가 새 Playwright에서 모두 통과했다는 뜻이기도 합니다. 다른 오류(`PLAYWRIGHT_VERIFICATION_FAILED` 등)로 실패하면 고칠 실패입니다.
+   3. 병합하는 날 소유자가 Mac의 Node를 24.24.0으로 바꾸고, 블로그와 Jenkins의 launchd 설정에 박힌 Node 경로를 바꿉니다([mac-mini-restore.md](../ops/mac-mini-restore.md)). 지금의 야간 작업은 Node 버전을 대조하지 않으므로, 바꾸기 전의 밤에도 발행은 옛 Node로 돕니다. 야간 작업이 `just verify`를 부르게 된 뒤에는 Mac의 Node가 `.node-version`과 같아야 발행됩니다.
+   4. 그 뒤에 야간 작업의 검증 단계가 발행 전에 `just verify`를 부르게 바꿉니다(보호 경로가 아닌 `Jenkinsfile`의 변경). 그 Mac에서 `just verify`가 끝까지 통과하는 것을 본 뒤에 병합합니다. 통과하기 전에 병합하면 그 밤부터 발행이 멈춥니다.
+   5. 야간 작업이 한 번 통과하면 다음 변경 창에서 `verify-macos`를 Actions에서 빼고 `AGENTS.md`와 `harness/`의 판정 설명을 고칩니다. 관문 4의 필수 검사는 `verify-linux` 하나가 됩니다.
+   6. 이 창에서 넘긴 것. 이력서 PDF를 새로 낼 때는 `site/src/lib/profile/resume-evidence.ts`의 `RESUME_TOOL_VERSIONS.playwright`(지금 `1.61.1`)를 함께 올려야 합니다. 설치된 Playwright와 달라 새 영수증이 거부되기 때문입니다. 이미 낸 PDF와 그 기록은 그대로입니다. `npm audit`에 남은 13건(`domutils`, `css-what`, `katex`, `astro`)은 Astro를 7.5로 올리는 일과 함께 다음 창에서 봅니다. 브라우저 검사의 시작 점검이 멈춘 엔진의 이름을 남기게 고치는 일도 남았습니다(`site/scripts/profile/browser-launch-preflight.mjs`, 보호 경로 아님).
 5. 옵시디언 문법: 새 규칙이 실제 글을 어떻게 바꾸는지 봅니다. 발행하는 Mac에서 새 전처리기를 실제 볼트에 날짜 쓰기 없이 임시 폴더로 돌립니다(`obsidian-press <글 폴더> <임시 폴더> --pages <페이지 폴더>`). 그대로 붙여 넣을 수 있는 묶음과 결과를 읽는 법은 문법 문서의 "미리 세어 보기"에 있습니다. 볼트는 읽기만 합니다. 수만 남기고 노트 이름과 내용은 저장소에 적지 않습니다.
    - 숨긴 글: `hid the rest of the note` 경고를 세고, 경고가 난 노트의 주석을 고칩니다.
    - 수식, 링크, 블록 ID: 고치기 전의 전처리기로도 다른 임시 폴더에 한 번 돌려 두 폴더의 `posts/`를 견줍니다(`diff -rq`). 달라진 글에서 볼 것은 문단이 `$$`로 시작해 뒤 글까지 수식이 된 곳, 블록 가운데 줄의 `$` 때문에 닫히지 않은 수식 블록, 금액입니다. 문법 문서의 "수식"과 "블록 ID"의 "알아 둘 것"이 그 목록입니다.
@@ -130,6 +136,8 @@
 **이력.** 2026-12-25에 저장소의 이력을 다시 썼습니다. 그 전에 받은 사본에서 push하거나 옛 이력을 병합하면 지운 파일이 되살아납니다. 새로 clone해서 씁니다.
 
 **묶인 파일.** `site/package.json`, 잠금 파일, `astro.config.mjs`, 그리고 `site/scripts/profile/accessibility-review-contract.mjs`에 적힌 화면 파일들은 수동 접근성 검토 기록에 묶여 있습니다. 바꾸면 `test:e2e`가 실패하고 16개 상태를 사람이 다시 검토해야 합니다. 이런 변경은 단계마다 한 번의 변경 창에 모읍니다. Node 버전을 올리는 일도 같습니다.
+
+**운영체제와 브라우저.** 발행하는 Mac은 macOS 27이고 Actions의 `macos-26` 러너는 macOS 26입니다. Playwright가 내려받는 브라우저 빌드는 운영체제가 그보다 새로우면 열리지 않을 수 있습니다(2026-12-29: Playwright 1.61.1의 Firefox가 macOS 27에서 열리지 않음). Mac의 운영체제나 러너 이미지를 올리기 전에 Playwright가 그 버전을 지원하는지 봅니다. 브라우저 검사가 `BROWSER_PREFLIGHT_TIMEOUT`으로 멈추면 [verification.md](../ops/verification.md)의 "실패를 읽는 법"을 봅니다.
 
 **점검만 할 때.** 운영 사이트는 `curl`이나 `node ops/watch/check-published-build.mjs --origin https://rvnnt.dev`로 봅니다. `just deploy`와 `site/scripts/post-deploy-check.mjs`는 볼트에 발행일을 쓰고, 확인이 실패하면 되돌리기와 재배포를 시도합니다.
 
