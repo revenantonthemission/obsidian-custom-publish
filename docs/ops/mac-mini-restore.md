@@ -26,7 +26,7 @@ Mac을 초기화했거나 계정이 바뀌었을 때 rvnnt.dev 서빙, 매일 �
 ```zsh
 brew install git gh cloudflared rust just d2 typst openjdk@21
 # nvm을 설치한 뒤
-nvm install 24.14.0
+nvm install 24.24.0
 npm install -g @mermaid-js/mermaid-cli
 npx puppeteer browsers install chrome-headless-shell
 ```
@@ -42,7 +42,7 @@ Jenkins에 맡기지 않고 Mac에서 직접 전처리하려면 두 가지가 �
 
 ```zsh
 REPO=<clone한 폴더의 절대 경로>
-NODE_BIN="$HOME/.nvm/versions/node/v24.14.0/bin"
+NODE_BIN="$HOME/.nvm/versions/node/v24.24.0/bin"
 TUNNEL_ID=<cloudflared tunnel list에 나오는 obsidian-blog의 ID>
 render() {
   sed -e "s|__HOME__|$HOME|g" -e "s|__REPO__|$REPO|g" \
