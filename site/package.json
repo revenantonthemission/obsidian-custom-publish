@@ -55,21 +55,21 @@
     "@astrojs/check": "^0.9.8",
     "@axe-core/playwright": "4.12.1",
     "@fast-check/vitest": "^0.4.1",
-    "@playwright/test": "1.61.1",
+    "@playwright/test": "1.66.1",
     "@shikijs/types": "^4.0.2",
     "@types/d3-drag": "^3.0.7",
     "@types/d3-force": "^3.0.10",
     "@types/d3-selection": "^3.0.11",
     "@types/d3-zoom": "^3.0.8",
     "@types/hast": "^3.0.4",
-    "@vitest/coverage-v8": "^4.1.10",
+    "@vitest/coverage-v8": "^4.1.12",
     "fast-check": "^4.9.0",
     "pdfjs-dist": "5.4.624",
     "prettier": "3.9.9",
     "prettier-plugin-astro": "1.1.0",
     "typescript": "^5.9.3",
-    "vite": "8.3.5",
-    "vitest": "^4.1.10"
+    "vite": "8.3.8",
+    "vitest": "^4.1.12"
   },
   "overrides": {
     "sharp": "^0.35.5"
