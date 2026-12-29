@@ -92,7 +92,7 @@ Node 보안 패치를 포함해, 올리는 일은 변경 창에서만 합니다.
 1. `.node-version`을 고칩니다.
 2. `/resume`과 `/portfolio`의 16개 상태를 다시 검토해 새 검토 기록을 같은 PR에 넣습니다(`docs/ops/accessibility-review-template.md`).
 3. Actions의 `verify-macos`가 통과하는지 봅니다.
-4. 병합한 날 Mac의 Node를 같은 값으로 바꾸고, launchd 설정의 Node 경로도 함께 바꿉니다(`docs/ops/mac-mini-restore.md`).
+4. 병합한 날 Mac의 Node를 같은 값으로 바꾸고, launchd 설정의 Node 경로도 함께 바꿉니다. 전역으로 깐 `mmdc`도 새 Node로 옮깁니다(`docs/ops/mac-mini-restore.md`의 "Node를 올릴 때").
 
 의존성을 자동으로 올리는 PR은 켜지 않습니다. 같은 이유입니다.
 
