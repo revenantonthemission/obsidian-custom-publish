@@ -141,7 +141,7 @@ curl -sI http://127.0.0.1:8080/ | head -1    # 여전히 블로그의 200
 
 3. 경로는 `Jenkinsfile`이 Jenkins를 실행하는 계정의 홈 폴더를 기준으로 잡습니다. 이 기본값은 2026-12-25에 넣었고 Jenkins에서 아직 돌려 보지 않았습니다(이 Mac에는 아래 전역 변수가 이미 있어 그 값이 먼저 쓰입니다). 확인되기 전까지, 또는 다른 곳을 쓸 때는 Jenkins 관리 → System → Global properties → Environment variables에 `BLOG_WEB_ROOT`, `OBSIDIAN_VAULT_PATH`, `OBSIDIAN_PAGES_PATH`, `PUPPETEER_EXECUTABLE_PATH`를 넣습니다.
 4. macOS가 java의 iCloud Drive 접근을 물으면 허용합니다. 전체 디스크 접근 권한은 필요 없습니다.
-5. 볼트를 다 받은 뒤 작업을 켭니다. 야간 실행은 매일 0시대에 한 번 돌고 `develop`을 배포합니다.
+5. 볼트를 다 받은 뒤 작업을 켭니다. 야간 실행은 매일 5시대에 한 번 돌고 `develop`을 배포합니다(2026-12-31까지는 0시대였습니다).
 
 `RUN_DEPLOY`를 꺼도 전처리 단계는 발행일이 없는 글에 날짜를 써 넣습니다. 볼트를 건드리지 않는 시험 실행은 아닙니다.
 
@@ -177,7 +177,7 @@ Jenkins는 첫 실행 때 초기 관리자 비밀번호를 로그에 적습니�
 - `just drift`가 모두 `OK`인지 봅니다.
 - 네 서비스를 하나씩 `launchctl kickstart -k`로 다시 시작해 스스로 돌아오는지 봅니다.
 - `lsof -nP -iTCP -sTCP:LISTEN`에서 8080, 8081, 12345가 127.0.0.1에만 열려 있는지 봅니다.
-- 다음 날 0시대 실행이 성공했는지, `~/Library/Logs/obsidian-blog/checks.jsonl`에 새 줄이 생겼는지 봅니다.
+- 다음 날 5시대 실행이 성공했는지, `~/Library/Logs/obsidian-blog/checks.jsonl`에 새 줄이 생겼는지 봅니다.
 - 발행 하트비트의 주소 파일(`~/.config/obsidian-blog/publish-heartbeat.url`)은 Mac과 함께 사라집니다. [monitoring.md](monitoring.md)의 "하트비트 두 개" 5번으로 다시 만듭니다. 없으면 발행은 되지만 26시간 뒤에 경보가 울립니다.
 - 밖에서 `node ops/watch/check-published-build.mjs --origin https://rvnnt.dev`가 `fresh`인지 봅니다.
 
