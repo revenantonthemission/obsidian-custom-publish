@@ -31,7 +31,7 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 | --- | --- |
 | 빠른 검증 (브라우저 없음) | `just verify-fast` |
 | 작업 지침 검사만 | `just verify-harness` |
-| 전체 검증 (macOS) | `just verify` |
+| 전체 검증 (macOS, 브라우저 검사까지) | `just verify` |
 | 픽스처 볼트로 빌드 | `just build` |
 | 개발 서버 | `just dev` |
 | Rust 테스트만 | `just test` |
@@ -95,8 +95,9 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 2. `develop`에서 브랜치를 만들고 구현합니다.
 3. `just verify-fast`를 돌립니다.
 4. `develop` 대상 초안 PR을 열고 이어받기 칸을 채웁니다.
-5. 판정은 GitHub Actions가 합니다. 실패하면 고칩니다. 같은 PR에서 수리가 3회를 넘으면 멈추고 보고합니다.
+5. PR의 판정은 GitHub Actions(`verify-linux`)가 합니다. 실패하면 고칩니다. 같은 PR에서 수리가 3회를 넘으면 멈추고 보고합니다.
 6. 병합은 소유자가 합니다.
+7. 브라우저 검사는 병합한 날 밤, 발행하는 Mac의 야간 작업이 발행 전에 돌립니다. 실패하면 그 밤의 발행이 멈춥니다.
 
 끊겨도 이어지도록, 상태는 PR의 이어받기 칸과 `docs/ai/STATE.md`에 남깁니다. 대화 기록에만 있는 사실에 기대지 않습니다.
 
