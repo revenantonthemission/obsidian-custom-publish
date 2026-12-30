@@ -1,6 +1,6 @@
 <?xml version='1.1' encoding='UTF-8'?>
 <flow-definition plugin="workflow-job">
-  <description>rvnnt.dev 자동 발행: develop을 매일 0시대에 빌드해 배포합니다 (Jenkinsfile).</description>
+  <description>rvnnt.dev 자동 발행: develop을 매일 5시대에 빌드해 배포합니다 (Jenkinsfile).</description>
   <keepDependencies>false</keepDependencies>
   <properties>
     <org.jenkinsci.plugins.workflow.job.properties.DisableConcurrentBuildsJobProperty>
@@ -18,7 +18,7 @@
     <org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>
       <triggers>
         <hudson.triggers.TimerTrigger>
-          <spec>H 0 * * *</spec>
+          <spec>H 5 * * *</spec>
         </hudson.triggers.TimerTrigger>
       </triggers>
     </org.jenkinsci.plugins.workflow.job.properties.PipelineTriggersJobProperty>

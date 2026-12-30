@@ -1,8 +1,16 @@
 name: verify
 
 # The merge verdict for `develop` and `main`.
-# What each job judges, why there are two operating systems, and how to read a
+# What the job judges, where the browser checks run instead, and how to read a
 # failure: docs/ops/verification.md
+#
+# The browser checks (the cross-unit suite and the end-to-end suite) are not
+# judged here. They start only on macOS, hosted macOS runners were not
+# assigned four times in ten, and a public repository must not put a
+# self-hosted runner on the Mac that holds the vault. The owner moved them to
+# the nightly job on that Mac, which runs `just verify` before it publishes
+# (Jenkinsfile, 2026-12-28). A change that breaks them stops that night's
+# publish; it does not show on the pull request.
 #
 # Keep these true when editing this file:
 #   - The token is read-only and no job reads a secret. Pull request code runs
@@ -63,31 +71,3 @@ jobs:
 
       - name: Content check
         run: just verify-content
-
-  verify-macos:
-    # The full verdict. The end-to-end suite starts only on macOS, and its
-    # accessibility-review record is bound to the exact Node in .node-version.
-    name: verify-macos
-    runs-on: macos-26
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-          package-manager-cache: false
-
-      - name: Install just, d2, typst, mmdc
-        run: bash ops/verify/install-runner-tools.sh
-
-      - name: Install site dependencies
-        run: just verify-install
-
-      - name: Install Playwright browsers
-        run: cd site && npx playwright install
-
-      - name: Full verification
-        run: just verify --trace off
