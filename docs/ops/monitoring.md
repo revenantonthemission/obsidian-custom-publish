@@ -238,7 +238,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 
 ## 발행이 검증 때문에 멈췄을 때
 
-야간 작업은 볼트를 읽기 전에 `just verify`를 돌립니다. 브라우저 검사까지 든 전체 검증입니다([verification.md](verification.md)의 "Mac의 야간 판정"). 여기서 하나라도 실패하면 그날의 발행이 멈춥니다. 글이 아니라 `develop`에 병합된 코드가 원인입니다.
+야간 작업은 볼트를 읽기 전에 `just verify`를 돌립니다. 브라우저 검사까지 든 전체 검증입니다([verification.md](verification.md)의 "Mac의 야간 판정"). 여기서 하나라도 실패하면 그날의 발행이 멈춥니다. 글이 원인이 아닙니다. `develop`에 병합된 코드가 원인이거나, 그 시각의 Mac이 느려 테스트가 시간 제한에 걸린 것입니다(2026-12-31에 한 번. [verification.md](verification.md)의 그날 기록).
 
 ### 무슨 일이 생기나
 
@@ -253,13 +253,14 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 
    ```zsh
    J="$HOME/.jenkins/jobs/obsidian-blog-develop/builds"; N=$(ls "$J" | grep -E '^[0-9]+$' | sort -n | tail -1); L="$J/$N/log"
-   perl -pe 's/\e\[8m.*?\e\[0m//g' "$L" | grep -a -E 'Pipeline\] \{ \(|check-node-version|check-harness|command not found|errorCode|recipe .* failed|Timeout|exit code|Finished: |FAIL|[0-9]+ (passed|failed)|ERROR' | cut -c1-200 | tail -40
+   perl -pe 's/\e\[8m.*?\e\[0m//g' "$L" | grep -a -E 'Pipeline\] \{ \(|check-node-version|check-harness|command not found|errorCode|recipe .* failed|Timeout|timed out in|Duration |exit code|Finished: |FAIL|[0-9]+ (passed|failed)|ERROR' | cut -c1-200 | tail -40
    ```
 
    뒤 단계의 이름도 찍히지만, 실패한 단계 뒤의 것은 건너뛴 것입니다.
 2. 콘솔의 끝에서 무엇이 실패했는지 읽습니다. 읽는 법은 [verification.md](verification.md)의 "실패를 읽는 법"에 있습니다. `check-node-version: ERROR`는 Jenkins의 PATH에 있는 Node가 `.node-version`과 다르다는 뜻이고, `just: command not found`는 PATH에 `just`가 없다는 뜻입니다. 둘 다 코드가 아니라 Mac의 설정입니다([mac-mini-restore.md](mac-mini-restore.md)). `verify-harness` 레시피가 실패했는데 터미널과 Actions에서는 통과한다면, Jenkins의 작업 폴더에 git이 무시하지 않는 파일이 있는 것입니다([verification.md](verification.md)의 "작업 폴더에 남는 것과 검사").
 3. 테스트가 실패했다면 같은 커밋을 Mac의 새 사본에서 `just verify`로 돌려 다시 나는지 봅니다. 다시 나면 고치는 PR을 올리거나 원인이 된 PR을 되돌립니다. 병합은 소유자가 합니다.
 4. 다시 나지 않으면 그 밤만의 흔들림입니다. 날짜와 실패한 검사의 이름을 [verification.md](verification.md)의 "아직 확인하지 못한 것"에 적습니다. 테스트를 끄거나 건너뛰지 않습니다.
+   - 실패가 모두 시간 초과(`timed out in`)이고 값이 틀린 단언이 없으면 그 시각의 Mac이 느렸던 것입니다. 기록의 `Duration` 줄을 평소 값과 견줍니다. 단위 테스트는 평소 13초에서 20초, 속성 테스트는 34초쯤입니다(2026-12-31 기준). 그 시각에 Mac에서 무엇이 돌고 있었는지 봅니다. 시간 제한을 늘리는 것은 검사를 느슨하게 하는 변경이라 소유자의 승인이 따로 필요합니다.
 5. 다음 야간 발행을 기다리거나, 소유자가 Jenkins에서 빌드를 한 번 돌립니다.
 
 콘솔에는 Mac의 경로가 찍힙니다. 공개 저장소의 PR이나 이슈에 옮겨 적지 않습니다.
