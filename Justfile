@@ -116,7 +116,11 @@ verify-content:
 # suite. macOS only: the end-to-end harness does not start on Linux. Extra
 # flags go to Playwright, for example: just verify --trace off
 #
-# Everything a merge is judged on (macOS; needs Playwright browsers).
+# Pull requests are judged on verify-fast and verify-content (Linux). The
+# browser part is judged where this recipe runs: the nightly job on the
+# publishing Mac, before it publishes (docs/ops/verification.md).
+#
+# The full verification, browser checks included (macOS; needs Playwright browsers).
 verify *playwright_flags: (verify-node "--strict") verify-fast verify-content
     cd {{site_dir}} && npx playwright test --config playwright.crossunit.config.ts {{playwright_flags}}
     cd {{site_dir}} && npm run test:e2e -- {{playwright_flags}}
