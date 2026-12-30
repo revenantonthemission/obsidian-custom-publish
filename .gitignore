@@ -1,4 +1,11 @@
 target/
+# A cargo home kept inside the working copy holds the unpacked source of every
+# dependency. The nightly job keeps one here (CARGO_HOME in Jenkinsfile). It is
+# a build cache, not project source: checks that ask git which files belong to
+# the repository (ops/verify/check-harness.mjs) must not read a dependency's
+# own files as ours. A cargo config for this project goes in
+# preprocessor/.cargo/, not here.
+/.cargo/
 /content/
 node_modules/
 dist/

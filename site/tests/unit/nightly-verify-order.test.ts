@@ -17,6 +17,11 @@
 // A third guard sits in the site build and has its own suite: meta files that
 // the manifest does not list stop the build with WR001 (content-data.test.ts).
 //
+// The job also keeps state of its own in the workspace it verifies in, and the
+// verify recipe asks git which files belong to the repository. That state must
+// be ignored by git, or a dependency's own files are read as project files.
+// The last group below holds that in place.
+//
 // The preprocessor binary must exist; `just verify-fast` and the nightly
 // pipeline build it before this suite runs.
 import { spawnSync } from 'node:child_process';
@@ -134,5 +139,42 @@ describe("the real run clears the browser checks' test post", () => {
     const manifest: string[] = JSON.parse(readFileSync(join(content, 'manifest.json'), 'utf8'));
     expect(manifest).toContain('meta/post.json');
     expect(manifest.filter((entry) => entry.includes('fixture-e2e-post'))).toEqual([]);
+  });
+});
+
+// The verify recipe runs in the job's workspace, and one of its checks
+// (ops/verify/check-harness.mjs) lists every file git tracks or would add.
+// Whatever the job keeps in the workspace for itself has to be ignored by git,
+// or that check reads it as project source. The first night the recipe ran in
+// the job (2026-12-30) it did: the job's cargo home is in the workspace, git
+// did not ignore it, a dependency ships an AGENTS.md of its own, and the
+// publish stopped.
+describe('the nightly job: what it keeps in the workspace is ignored by git', () => {
+  /** Workspace-relative folders the pipeline's environment block points a tool at. */
+  function workspaceFolders(): string[] {
+    return [...pipelineSteps().matchAll(/=\s*"\$\{WORKSPACE\}\/([^"]+)"/g)].map((match) => match[1]);
+  }
+
+  function ignoredByGit(path: string): boolean {
+    const result = spawnSync('git', ['check-ignore', '--quiet', path], { cwd: REPO_ROOT });
+    expect(result.error, `git check-ignore ${path}`).toBeUndefined();
+    // 0: ignored. 1: not ignored. Anything else is git failing, not an answer.
+    expect([0, 1], `git check-ignore ${path} exited ${result.status}`).toContain(result.status);
+    return result.status === 0;
+  }
+
+  test('the job keeps its cargo home in the workspace', () => {
+    expect(workspaceFolders()).toContain('.cargo');
+  });
+
+  test('git ignores every folder the job keeps there, down to a dependency file', () => {
+    for (const folder of workspaceFolders()) {
+      const dependencyFile = `${folder}/registry/src/index.example/some-crate-1.0.0/AGENTS.md`;
+      expect(ignoredByGit(dependencyFile), `${dependencyFile} must be ignored (.gitignore)`).toBe(true);
+    }
+  });
+
+  test('the question is a real one: a tracked file is not ignored', () => {
+    expect(ignoredByGit('Jenkinsfile')).toBe(false);
   });
 });
