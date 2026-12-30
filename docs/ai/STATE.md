@@ -4,7 +4,7 @@
 
 단계나 관문의 상태를 바꾸는 PR이 이 문서를 함께 고칩니다.
 
-마지막 갱신: 2026-12-29
+마지막 갱신: 2026-12-30
 
 ## 하고 있는 일
 
@@ -109,7 +109,7 @@
 4. 브라우저 검사의 판정 자리를 Mac의 야간 작업으로 옮깁니다. macOS 러너가 배정되지 않아 `verify-macos`가 취소되는 일이 잦아서, 소유자가 2026-12-28에 브라우저 검사(E2E)를 GitHub의 macOS 러너 대신 발행하는 Mac의 야간 작업에서 발행 전에 돌리기로 정했습니다. 배경, 지키는 장치, 확인하지 못한 것은 [verification.md](../ops/verification.md)의 "Mac의 야간 판정"에 있습니다. 순서는 이렇습니다.
    1. (됨) 도구를 올린 변경 창(2026-12-29). 그 Mac은 macOS 27이고 Playwright 1.61.1의 Firefox가 거기서 열리지 않아 브라우저 검사가 시작되지 못했습니다. 그래서 Playwright 1.66.1, 고친 버전이 있는 보안 패치, Node 24.24.0을 올렸고, 소유자가 16개 상태를 다시 검토해 새 기록을 넣었습니다. 그 뒤 소유자가 그 Mac의 새 사본에서 `just verify`를 돌려 끝까지 통과하는 것을 봤습니다(같은 날). 무엇을 올렸고 무엇을 봤는지는 verification.md의 "2026-12-29" 기록에 있습니다.
    2. (됨, 2026-12-29) 소유자가 Mac의 블로그와 Jenkins가 쓰는 Node를 24.24.0으로 바꿨습니다. 새 Node와 그 아래의 `mmdc`를 깔고, launchd 설정 둘에 박힌 Node 경로를 바꿔 두 서비스를 다시 올렸습니다([mac-mini-restore.md](../ops/mac-mini-restore.md)의 "Node를 올릴 때"). 블로그가 Mac 안팎에서 200으로 답하는 것까지 봤습니다. Jenkins가 새 Node로 작업을 돌리는 것은 그 뒤의 첫 야간 작업에서 봅니다. 야간 작업이 `just verify`를 부르면 Node가 `.node-version`과 다를 때 첫 줄에서 멈추고 그 밤은 발행되지 않으므로, 아래 3보다 먼저 해야 하는 일이었습니다.
-   3. 야간 작업의 Verify 단계가 `just verify`를 부르게 한 변경을 병합합니다(보호 경로가 아닌 `Jenkinsfile`의 변경). 병합한 날 밤부터 브라우저 검사가 실패하면 발행이 멈춥니다([monitoring.md](../ops/monitoring.md)의 "발행이 검증 때문에 멈췄을 때"). 병합 뒤 첫 야간 발행이 Verify 단계를 통과했는지 Jenkins에서 보고, 걸린 시간을 verification.md에 적습니다.
+   3. (병합됨, 2026-12-29. 야간 작업은 아직 통과하지 못함) 야간 작업의 Verify 단계가 `just verify`를 부릅니다(보호 경로가 아닌 `Jenkinsfile`의 변경). 브라우저 검사를 비롯해 하나라도 실패하면 그 밤의 발행이 멈춥니다([monitoring.md](../ops/monitoring.md)의 "발행이 검증 때문에 멈췄을 때"). **첫 밤(2026-12-30)의 발행은 쉬었습니다.** Verify 단계의 작업 지침 검사가 Jenkins 작업 폴더 안의 cargo 홈(`.cargo/`)에 든 의존성의 파일을 이 저장소의 파일로 읽고 멈췄습니다. `.gitignore`에 그 폴더를 넣어 고쳤고, 기록은 verification.md의 "2026-12-30"에 있습니다. 고친 것을 병합한 뒤 소유자가 Jenkins에서 작업을 한 번 돌려 Verify 단계가 끝까지 통과하는지 봅니다. 그 뒤의 검사는 Jenkins에서 아직 돈 적이 없으므로 그 실행이 다시 첫 시험입니다. 통과하면 걸린 시간을 verification.md에 적습니다.
    4. 야간 작업이 한 번 통과하면 변경 창에서 `.github/workflows/verify.yml`의 `verify-macos`를 빼고, 지침 문서의 판정 설명을 고칩니다(위 "다음 변경 창으로 넘긴 것"). 관문 4의 필수 검사는 `verify-linux` 하나가 됩니다. 그때까지는 Actions의 macOS 작업도 돌고, 러너를 받지 못해 취소되면 실패한 작업만 다시 실행합니다.
    5. 그 뒤에 남는 것: 한밤의 부하에서 브라우저 검사가 흔들리는지 지켜보기, 발행이 실패한 그 밤에 알림 받기(monitoring.md의 "남은 일"), 2단계에서 발행 빌드를 Actions로 옮길 때 E2E 묶음을 Linux에서 시작되게 하기.
    6. 도구를 올린 창에서 넘긴 것. 이력서 PDF를 새로 낼 때는 `site/src/lib/profile/resume-evidence.ts`의 `RESUME_TOOL_VERSIONS.playwright`(지금 `1.61.1`)를 함께 올려야 합니다. 설치된 Playwright와 달라 새 영수증이 거부되기 때문입니다. 이미 낸 PDF와 그 기록은 그대로입니다. `npm audit`에 남은 13건(`domutils`, `css-what`, `katex`, `astro`)은 Astro를 7.5로 올리는 일과 함께 다음 창에서 봅니다. 브라우저 검사의 시작 점검이 멈춘 엔진의 이름을 남기게 고치는 일도 남았습니다(`site/scripts/profile/browser-launch-preflight.mjs`, 보호 경로 아님).
@@ -132,7 +132,7 @@
 
 **브랜치.** 작업은 `develop`을 대상으로 한 PR로 올립니다. `develop`에서 확인된 것만 `main`으로 올립니다. 병합과 `main` 승격은 소유자가 합니다.
 
-**야간 발행.** 매일 0시대(KST)에 Mac의 Jenkins가 `develop`을 빌드해 발행합니다. 그래서 `develop`은 언제나 발행할 수 있는 상태여야 합니다. 야간 작업은 볼트를 읽기 전에 `just verify`를 돌립니다. 브라우저 검사까지 든 전체 검증이고, 하나라도 실패하면 그날은 발행하지 않습니다. Mac의 Node가 `.node-version`과 달라도 첫 줄에서 멈춥니다. 그래서 `.node-version`을 올리는 PR의 병합과 Mac의 Node 교체는 같은 날, 그날의 야간 작업 전에 함께 합니다. PR의 검사(`verify-linux`)는 브라우저 검사를 돌리지 않으므로, 화면이나 사이트 스크립트를 바꾼 변경은 병합한 날 밤에야 브라우저 검사를 받습니다. 검증이 `content/`에 남기는 시험용 글은 실제 전처리가 지웁니다. `Jenkinsfile`에서 검증을 실제 전처리 뒤로 옮기지 않습니다. `Jenkinsfile`을 바꾸는 PR은 그날 밤의 발행을 바꿉니다. 발행이 부르는 스크립트(`site/scripts/write-build-info.mjs`, `publish-dist.sh`, `post-deploy-check.mjs`)와 전처리기를 바꾸는 PR도 같습니다.
+**야간 발행.** 매일 0시대(KST)에 Mac의 Jenkins가 `develop`을 빌드해 발행합니다. 그래서 `develop`은 언제나 발행할 수 있는 상태여야 합니다. 야간 작업은 볼트를 읽기 전에 `just verify`를 돌립니다. 브라우저 검사까지 든 전체 검증이고, 하나라도 실패하면 그날은 발행하지 않습니다. Mac의 Node가 `.node-version`과 달라도 첫 줄에서 멈춥니다. 검증은 Jenkins의 작업 폴더에서 돌고, 그 폴더에는 야간 작업의 cargo 홈(`.cargo/`)처럼 저장소에 없는 것이 남아 있습니다. 야간 작업이 작업 폴더에 두는 것은 `.gitignore`에 있어야 합니다(2026-12-30에 이것 때문에 발행이 한 번 쉬었습니다). 그래서 `.node-version`을 올리는 PR의 병합과 Mac의 Node 교체는 같은 날, 그날의 야간 작업 전에 함께 합니다. PR의 검사(`verify-linux`)는 브라우저 검사를 돌리지 않으므로, 화면이나 사이트 스크립트를 바꾼 변경은 병합한 날 밤에야 브라우저 검사를 받습니다. 검증이 `content/`에 남기는 시험용 글은 실제 전처리가 지웁니다. `Jenkinsfile`에서 검증을 실제 전처리 뒤로 옮기지 않습니다. `Jenkinsfile`을 바꾸는 PR은 그날 밤의 발행을 바꿉니다. 발행이 부르는 스크립트(`site/scripts/write-build-info.mjs`, `publish-dist.sh`, `post-deploy-check.mjs`)와 전처리기를 바꾸는 PR도 같습니다.
 
 **이력.** 2026-12-25에 저장소의 이력을 다시 썼습니다. 그 전에 받은 사본에서 push하거나 옛 이력을 병합하면 지운 파일이 되살아납니다. 새로 clone해서 씁니다.
 

@@ -249,8 +249,15 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 
 ### 어디를 보나
 
-1. Jenkins의 마지막 빌드에서 실패한 단계가 Verify인지 봅니다. Preprocess라면 위 절입니다.
-2. 콘솔의 끝에서 무엇이 실패했는지 읽습니다. 읽는 법은 [verification.md](verification.md)의 "실패를 읽는 법"에 있습니다. `check-node-version: ERROR`는 Jenkins의 PATH에 있는 Node가 `.node-version`과 다르다는 뜻이고, `just: command not found`는 PATH에 `just`가 없다는 뜻입니다. 둘 다 코드가 아니라 Mac의 설정입니다([mac-mini-restore.md](mac-mini-restore.md)).
+1. Jenkins의 마지막 빌드에서 실패한 단계가 Verify인지 봅니다. Preprocess라면 위 절입니다. Jenkins에 로그인하지 않고 Mac의 터미널에서 볼 수도 있습니다. 아래 묶음은 마지막 빌드의 기록에서 지나간 단계와 오류 줄만 뽑습니다. 읽기만 합니다.
+
+   ```zsh
+   J="$HOME/.jenkins/jobs/obsidian-blog-develop/builds"; N=$(ls "$J" | grep -E '^[0-9]+$' | sort -n | tail -1); L="$J/$N/log"
+   perl -pe 's/\e\[8m.*?\e\[0m//g' "$L" | grep -a -E 'Pipeline\] \{ \(|check-node-version|check-harness|command not found|errorCode|recipe .* failed|Timeout|exit code|Finished: |FAIL|[0-9]+ (passed|failed)|ERROR' | cut -c1-200 | tail -40
+   ```
+
+   뒤 단계의 이름도 찍히지만, 실패한 단계 뒤의 것은 건너뛴 것입니다.
+2. 콘솔의 끝에서 무엇이 실패했는지 읽습니다. 읽는 법은 [verification.md](verification.md)의 "실패를 읽는 법"에 있습니다. `check-node-version: ERROR`는 Jenkins의 PATH에 있는 Node가 `.node-version`과 다르다는 뜻이고, `just: command not found`는 PATH에 `just`가 없다는 뜻입니다. 둘 다 코드가 아니라 Mac의 설정입니다([mac-mini-restore.md](mac-mini-restore.md)). `verify-harness` 레시피가 실패했는데 터미널과 Actions에서는 통과한다면, Jenkins의 작업 폴더에 git이 무시하지 않는 파일이 있는 것입니다([verification.md](verification.md)의 "작업 폴더에 남는 것과 검사").
 3. 테스트가 실패했다면 같은 커밋을 Mac의 새 사본에서 `just verify`로 돌려 다시 나는지 봅니다. 다시 나면 고치는 PR을 올리거나 원인이 된 PR을 되돌립니다. 병합은 소유자가 합니다.
 4. 다시 나지 않으면 그 밤만의 흔들림입니다. 날짜와 실패한 검사의 이름을 [verification.md](verification.md)의 "아직 확인하지 못한 것"에 적습니다. 테스트를 끄거나 건너뛰지 않습니다.
 5. 다음 야간 발행을 기다리거나, 소유자가 Jenkins에서 빌드를 한 번 돌립니다.

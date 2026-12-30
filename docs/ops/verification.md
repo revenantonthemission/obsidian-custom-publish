@@ -119,6 +119,14 @@ Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러�
 
 `site/public/`의 JSON 네 개와 `assets/`는 실제 전처리 뒤에 그날의 것으로 덮어쓰고(`assets/`는 남는 파일 없이 맞춤), `site/dist/`는 Build Site가 다시 만듭니다. 그래서 `Jenkinsfile`에서 Verify 단계를 Preprocess 뒤로 옮기거나, Preprocess 뒤에 픽스처를 쓰는 단계를 더하면 안 됩니다. 위 테스트가 실패합니다.
 
+### 작업 폴더에 남는 것과 검사
+
+검증은 Jenkins의 작업 폴더에서 돕니다. 그 폴더는 실행 사이에 지워지지 않고, 저장소에 없는 것이 들어 있습니다. 야간 작업은 cargo 홈을 작업 폴더 안의 `.cargo/`에 둡니다(`Jenkinsfile`의 `CARGO_HOME`). 거기에는 의존성의 소스가 풀려 있습니다.
+
+작업 지침 검사(`just verify-harness`)는 git이 추적하는 파일과 추가할 파일을 모두 봅니다. 그래서 야간 작업이 작업 폴더에 두는 것은 git이 무시해야 합니다(`.gitignore`). 무시하지 않으면 의존성이 제 소스에 넣어 둔 파일이 이 저장소의 파일로 읽힙니다. 첫 밤에 그렇게 멈췄습니다([기록](#2026-12-30-야간-작업의-첫-밤)).
+
+`site/tests/unit/nightly-verify-order.test.ts`가 `Jenkinsfile`이 작업 폴더에 두는 폴더를 git이 무시하는지 봅니다. 작업 폴더에 새 폴더를 두게 `Jenkinsfile`을 고치면 `.gitignore`에도 넣습니다.
+
 ### Mac에 있어야 하는 것
 
 - Jenkins의 PATH에 `just`와 `.node-version`과 같은 Node. `just verify`는 Node가 다르면 첫 줄에서 멈춥니다. 견본 plist(`ops/mac/launchd/homebrew.mxcl.jenkins.plist`)의 PATH가 그렇게 잡습니다.
@@ -132,12 +140,12 @@ Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러�
 
 1. (됨, 2026-12-29) 소유자가 Mac의 새로 받은 사본에서 `just verify`가 끝까지 통과하는 것을 봤습니다. 처음에는 macOS 27에서 Firefox가 열리지 않아 멈췄고, 변경 창에서 Playwright를 올린 뒤에 통과했습니다([기록](#2026-12-29-macos-27과-도구를-올린-변경-창)).
 2. (됨, 2026-12-29) 소유자가 Jenkins가 쓰는 Node를 `.node-version`과 같게 맞췄습니다(launchd 설정의 Node 경로, `mac-mini-restore.md`의 "Node를 올릴 때"). 이 변경을 병합하기 전에 마쳐야 하는 일입니다. 맞지 않으면 병합한 날 밤의 Verify 단계가 첫 줄에서 멈춥니다.
-3. 이 변경을 병합합니다. 병합한 날 밤부터 적용됩니다. 그 전에 Jenkins에서 `RUN_DEPLOY`를 끄고 한 번 돌려 보면 발행 없이 검증부터 빌드까지 확인할 수 있습니다. 다만 그 실행도 전처리 단계에서 발행일이 없는 글에 날짜를 씁니다.
+3. (됨, 2026-12-29) 이 변경을 병합했습니다. 병합한 날 밤부터 적용됩니다. 첫 밤(2026-12-30)은 Verify 단계의 작업 지침 검사에서 멈춰 발행이 쉬었고, 원인을 고쳤습니다([기록](#2026-12-30-야간-작업의-첫-밤)). `Jenkinsfile`을 바꾼 뒤에는 밤을 기다리지 말고 Jenkins에서 작업을 한 번 돌려 봅니다. `RUN_DEPLOY`를 끄면 발행 없이 검증부터 빌드까지 확인할 수 있습니다. 다만 그 실행도 전처리 단계에서 발행일이 없는 글에 날짜를 씁니다.
 4. 야간 작업이 한 번 통과하면, 변경 창에서 `.github/workflows/verify.yml`의 `verify-macos`를 빼고 지침 문서의 판정 설명을 고칩니다. 그때까지는 Actions의 macOS 작업도 그대로 돕니다.
 
 ### 아직 확인하지 못한 것
 
-- Jenkins에서 이 단계가 실제로 도는지와 걸리는 시간. 이 저장소의 작업 세션에서는 Jenkins를 돌릴 수 없습니다.
+- Jenkins에서 이 단계가 끝까지 통과하는지와 걸리는 시간. 첫 밤에는 작업 지침 검사에서 멈춰서, 그 뒤의 검사(테스트, 빌드, 링크 검사, 브라우저 검사)는 Jenkins에서 아직 돌지 않았습니다. 이 저장소의 작업 세션에서는 Jenkins를 돌릴 수 없습니다.
 - 한밤의 부하에서 브라우저 검사가 흔들리는지. 다이어그램을 그리는 Chrome이 한밤에 늦게 뜬 적이 있습니다(`Jenkinsfile`의 Preprocess 단계 주석). 흔들림으로 발행이 멈추는 밤이 생기면 그 수를 여기에 적고 다시 정합니다. 다시 실행해서 통과시키는 설정은 넣지 않았습니다.
 - 2단계에서 발행 빌드를 GitHub Actions로 옮기면 이 자리도 함께 옮겨야 합니다. 그때는 E2E 묶음이 Linux에서 시작되어야 합니다.
 
@@ -200,7 +208,7 @@ GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 �
 | 보이는 것 | 뜻 | 할 일 |
 | --- | --- | --- |
 | `check-node-version: ERROR: node … is running` | Node가 `.node-version`과 다름 | 적힌 버전으로 바꿈 |
-| `check-harness: …` | 작업 지침이 한 도구에만 다르게 읽히게 됨: 한 줄 파일에 다른 내용, 도구 전용 설정이나 하위 지침 파일, 지침 속의 도구나 모델 이름, 끊긴 링크 | 줄마다 적힌 대로 고침. 규칙은 `AGENTS.md`나 `harness/`로 옮김 |
+| `check-harness: …` | 작업 지침이 한 도구에만 다르게 읽히게 됨: 한 줄 파일에 다른 내용, 도구 전용 설정이나 하위 지침 파일, 지침 속의 도구나 모델 이름, 끊긴 링크 | 줄마다 적힌 대로 고침. 규칙은 `AGENTS.md`나 `harness/`로 옮김. Jenkins의 작업 폴더에서만 나고 줄의 경로가 저장소에 없는 폴더라면, 작업 폴더에 git이 무시하지 않는 파일이 생긴 것. 그 폴더를 `.gitignore`에 넣음("작업 폴더에 남는 것과 검사") |
 | `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름. 기록 대조는 마지막 단계라서, 이 오류가 났다면 브라우저 테스트는 모두 통과한 것(테스트가 실패하면 `PLAYWRIGHT_VERIFICATION_FAILED`가 먼저 남) | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
 | `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 판정 |
 | `BROWSER_ENGINE_LAUNCH_FAILED` (`startup.browser.launch`) | Playwright의 브라우저가 없음 | `cd site && npx playwright install`. 야간 작업은 Install 단계가 받음 |
@@ -358,6 +366,33 @@ Actions의 러너는 `.node-version`에 적힌 Node를 받으므로, 이 실패�
 Jenkins의 Verify 단계로 돌린 것은 아닙니다. 터미널에서 돌렸고, 다이어그램용 브라우저는 "Mac에서 직접 돌리기"에 적은 대로 지정했습니다.
 
 이 변경 뒤에 달라지는 것이 하나 있습니다. 이력서 PDF를 새로 내는 명령(`resume:pdf --prepare`)은 설치된 Playwright의 버전을 적고, 영수증 검증은 그 값이 `site/src/lib/profile/resume-evidence.ts`의 `RESUME_TOOL_VERSIONS`(지금 `1.61.1`)와 같기를 요구합니다. 그래서 새 이력서 PDF는 그 상수를 올리는 변경과 함께 내야 합니다. 이미 낸 PDF와 그 기록은 그대로이고 사이트 빌드와 검증에는 영향이 없습니다.
+
+### 2026-12-30: 야간 작업의 첫 밤
+
+야간 작업이 `just verify`를 부르게 한 변경을 병합한 뒤의 첫 실행입니다. 발행이 쉬었습니다.
+
+| 본 것 | 결과 |
+| --- | --- |
+| 운영 사이트의 `/build.json` (사이트 밖에서, 01:00과 01:30 KST) | 전날 값 그대로. 첫 화면은 200. 사이트는 전날 발행 그대로 |
+| Jenkins의 그 빌드 기록 (소유자가 읽어 준 단계와 오류 줄) | Checkout, Install을 지나 Verify에서 실패. 00:26 KST에 시작해 같은 분에 끝남 |
+| Node 대조 | 통과(`node 24.24.0 matches .node-version`). 전날 바꾼 Node 경로가 Jenkins에 적용된 것 |
+| 멈춘 곳 | `verify-harness` 레시피가 종료 코드 1. Preprocess, Build Site, Deploy는 돌지 않음. 볼트에 날짜가 쓰이지 않음 |
+| 그 기록의 `check-harness:` 줄 | 한 건: `.cargo/registry/src/…/zerocopy-0.8.42/AGENTS.md`. 다른 것은 없음 |
+
+원인은 작업 폴더 안의 cargo 홈입니다. 야간 작업은 `CARGO_HOME`을 작업 폴더의 `.cargo/`로 잡고, 작업 지침 검사는 git이 추적하거나 추가할 파일을 모두 봅니다. `.cargo/`가 `.gitignore`에 없어서, 의존성 `zerocopy`가 제 소스에 넣어 둔 `AGENTS.md`가 이 저장소의 지침 파일로 읽혔습니다.
+
+| 되살려 본 것 (작업 세션, Linux) | 결과 |
+| --- | --- |
+| 작업 사본 안의 `.cargo/registry/src/`에 의존성 소스를 두고 `just verify-harness` | 종료 코드 1, 한 건. Jenkins의 기록과 같은 파일 |
+| `.gitignore`에 `/.cargo/`를 넣은 뒤 같은 명령 | 통과 |
+| 새 테스트(작업 폴더에 두는 폴더를 git이 무시하는가) | 통과. `.gitignore`의 그 줄을 빼면 실패 |
+| cargo 홈을 작업 사본 안에 둔 채 `just verify-fast` (Node 대조는 경고 모드) | 통과. Rust 683건, 단위 1251건, 속성 36건, 40쪽 |
+
+읽은 것:
+
+- **전에 드러나지 않은 까닭.** 터미널과 Actions에서는 cargo 홈이 홈 폴더에 있습니다. 작업 폴더 안에 두는 곳은 Jenkins뿐입니다. 전의 야간 작업은 작업 지침 검사를 부르지 않았습니다. 이 변경을 올릴 때 Jenkins에서 돌려 보지 못했습니다.
+- **검사가 약해졌는가.** 작업 지침 검사가 보지 않는 폴더가 하나 늘었습니다(`/.cargo/`). 저장소에 들어올 수 없는 빌드 캐시이고, 검사의 뜻(무시되는 것은 보지 않는다)은 그대로입니다.
+- **고친 뒤에도 못 본 것.** Verify 단계의 나머지와 그 뒤의 단계는 Jenkins에서 아직 돌지 않았습니다. 다음 실행이 다시 첫 시험입니다.
 
 ### 아직 재지 않은 것
 
