@@ -30,14 +30,14 @@
 
 | 서비스 | 쓰는 양 | 한도 |
 | --- | --- | --- |
-| GitHub Actions `verify` | PR마다 Linux 6~9분, macOS 10~17분 (2026-12-25 실측, [verification.md](verification.md)) | 공개 저장소라 한도 없음 |
+| GitHub Actions `verify` | PR마다 Linux 6~9분 (2026-12-25 실측, [verification.md](verification.md)). macOS 작업(10~17분)은 2026-12-30의 변경 창에서 뺐습니다 | 공개 저장소라 한도 없음 |
 | GitHub Actions `watch` | 하루 4회, 회당 1분 미만 | 같음 |
 | Grafana 합성 검사 | 2분마다 2곳에서, 월 43,200회 ([monitoring.md](monitoring.md)) | 월 100,000회 |
 | Healthchecks 검사 | 2개 | 20개 |
 
 ## 비용이 생길 수 있는 지점
 
-- **저장소를 비공개로 바꾸는 일.** Actions가 포함 시간 안에서만 무료가 됩니다. 판정이 macOS 작업에 기대므로 영향이 큽니다.
+- **저장소를 비공개로 바꾸는 일.** Actions가 포함 시간 안에서만 무료가 됩니다. 판정은 Linux 작업 하나(PR마다 6~9분)라서 쓰는 시간이 전보다 적습니다. 포함 시간과 단가는 바꾸기 전에 GitHub의 요금 문서에서 확인합니다.
 - **Cloudflare R2.** 10 GB까지 무료이고, 넘는 분량의 단가는 문서에 GB당 월 0.0185달러, 화면에 0.015달러로 적혀 있어 높은 쪽으로 계산합니다. 지출 상한 기능이 없고 예산 알림만 있습니다. 켠다면 순서는 예산 알림, 월 상한 결정, R2 활성화, 사용량 알림입니다.
 - **Cloudflare Stream.** 무료 플랜이 없습니다.
 - **Workers와 D1로 하는 자체 수집.** 무료 한도는 Workers 하루 10만 요청, D1 5 GB입니다. 유료로 넘어가면 최소 월 5달러입니다. 지금은 쓰지 않습니다.

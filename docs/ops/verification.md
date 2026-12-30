@@ -5,8 +5,9 @@
 ## 한 줄 요약
 
 - 검증의 정의는 `Justfile`의 `verify` 계열 레시피입니다.
-- 병합 판정은 GitHub Actions의 `verify` 워크플로가 내립니다. 워크플로는 러너를 준비하고 레시피를 부를 뿐, 검사 내용을 따로 갖지 않습니다.
-- 브라우저 검사는 발행하는 Mac의 야간 작업도 발행 전에 돌립니다. 같은 레시피(`just verify`)를 부릅니다. 소유자가 브라우저 검사의 판정 자리를 GitHub의 macOS 러너에서 이쪽으로 옮기기로 정했고(2026-12-28), 지금은 옮기는 중이라 둘 다 돕니다. [Mac의 야간 판정](#mac의-야간-판정)에 있습니다.
+- PR의 판정은 GitHub Actions의 `verify` 워크플로(`verify-linux`)가 내립니다. 브라우저가 필요 없는 전부와 링크 검사입니다. 워크플로는 러너를 준비하고 레시피를 부를 뿐, 검사 내용을 따로 갖지 않습니다.
+- 브라우저 검사는 발행하는 Mac의 야간 작업이 발행 전에 판정합니다. 전체 레시피(`just verify`)를 부릅니다. 소유자가 브라우저 검사의 판정 자리를 GitHub의 macOS 러너에서 이쪽으로 옮기기로 정했고(2026-12-28), 야간 작업이 Jenkins에서 끝까지 통과한 뒤 2026-12-30의 변경 창에서 Actions의 macOS 작업을 뺐습니다. [Mac의 야간 판정](#mac의-야간-판정)에 있습니다.
+- 그래서 브라우저 검사를 깨뜨리는 변경은 PR에서 드러나지 않고, 병합한 날 밤의 발행이 멈추는 것으로 드러납니다.
 - Node는 `.node-version`에 적힌 버전과 정확히 같아야 합니다.
 
 ## 레시피
@@ -18,10 +19,10 @@
 | `just verify-harness` | 작업 지침이 어떤 AI 도구에서도 같게 읽히는지: `AGENTS.md` 한 벌, 도구 전용 파일은 불러오는 한 줄뿐, 도구 전용 설정과 하위 지침 파일 없음, 지침에 도구나 모델 이름 없음 ([harness/README.md](../../harness/README.md)) | 어디서나 |
 | `just verify-fast` | 위의 지침 검사, 운영 스크립트(`ops/verify/`, `ops/watch/`)의 테스트, Rust 테스트, 픽스처 볼트 전처리, 단위 테스트, 속성 테스트, 사이트 빌드. 브라우저 없음 | Linux, macOS |
 | `just verify-content` | 빌드 결과의 내부 링크가 모두 실제 파일로 이어지는지 | Linux, macOS |
-| `just verify` | 위 전부에 더해 교차 단위 no-JS 검사와 E2E 묶음 | macOS (Actions의 `verify-macos`, Mac의 야간 작업) |
+| `just verify` | 위 전부에 더해 교차 단위 no-JS 검사와 E2E 묶음 | macOS (Mac의 야간 작업, Mac의 터미널) |
 | `just verify-hig` | HIG 브라우저 검사 묶음 (약 1,350개, 20분쯤) | Mac (판정에는 아직 안 들어감) |
 
-`just verify`가 병합 판정의 전체입니다. `just verify-fast`는 그 가운데 브라우저가 필요 없는 부분입니다.
+`just verify`가 검증의 전체입니다. `just verify-fast`는 그 가운데 브라우저가 필요 없는 부분입니다. PR에서는 Actions가 `just verify-fast`와 `just verify-content`를 판정하고, 나머지(교차 단위 검사, E2E 묶음, 그 마지막 단계인 수동 접근성 검토 기록의 대조)는 Mac의 야간 작업이 발행 전에 판정합니다.
 
 단위 테스트에는 옵시디언 문법 계약의 판정이 들어 있습니다. 시험 글(`fixtures/vault/Syntax/`)을 실제 전처리기로 발행하고 사이트의 렌더러로 그려, 문법마다 Obsidian과 같게 나오는지 봅니다. 숨긴 글(주석)이 어느 산출물에도 실리지 않는지, 전처리기와 사이트의 렌더러가 코드를 같게 읽는지도 여기서 봅니다. 이 검사들은 먼저 빌드해 둔 전처리기(`preprocessor/target/release/obsidian-press`)를 쓰고, 없으면 실패합니다. 표와 일하는 법은 [docs/authoring/obsidian-syntax.md](../authoring/obsidian-syntax.md)에 있습니다.
 
@@ -46,15 +47,30 @@
 | 작업 | 러너 | 하는 일 |
 | --- | --- | --- |
 | `verify-linux` | `ubuntu-24.04` | `just verify-fast`, `just verify-content` |
-| `verify-macos` | `macos-26` | `just verify --trace off` |
 
 - `develop`이나 `main`을 대상으로 한 PR, 두 브랜치로의 push, 수동 실행에서 돕니다.
 - 경로 필터가 없습니다. 문서만 바꾼 PR에서도 돕니다. 건너뛴 검사는 필수 검사로 걸 수 없기 때문입니다.
+- 전에는 `verify-macos`(`macos-26`, `just verify --trace off`)도 있었습니다. 2026-12-30의 변경 창에서 뺐습니다. 그 작업의 기록은 [실측 기록](#실측-기록)에 남아 있습니다.
 
-### 두 운영체제를 쓰는 이유
+### 브라우저 검사가 여기서 돌지 않는 이유
 
-- E2E 묶음은 macOS에서만 시작됩니다. Linux에서는 테스트 본문에 들어가기 전에, 저장소의 프로세스 감시가 브라우저 프로세스 그룹을 놓쳐 `STARTUP_TEARDOWN_FAILED`로 끝납니다(2026-12-22 실측).
-- 링크 검사는 Linux에서 뜻이 더 큽니다. macOS의 파일 시스템은 한글 이름의 NFC와 NFD를 같은 파일로 찾아 주기 때문에, 이름이 어긋난 링크가 macOS에서는 드러나지 않습니다. Linux는 이름을 바이트로 비교합니다.
+- E2E 묶음은 macOS에서만 시작됩니다. Linux에서는 테스트 본문에 들어가기 전에, 저장소의 프로세스 감시가 브라우저 프로세스 그룹을 놓쳐 `STARTUP_TEARDOWN_FAILED`로 끝납니다(2026-12-22 실측). 그래서 `verify-linux`로 옮길 수 없습니다.
+- GitHub의 macOS 러너는 배정을 믿을 수 없었습니다. 열 번에 네 번 러너를 받지 못했습니다([실측 기록](#2026-12-28-나흘-동안의-러너-배정)).
+- 그래서 브라우저 검사는 [Mac의 야간 작업](#mac의-야간-판정)이 판정합니다.
+- 링크 검사는 Linux에서 뜻이 더 큽니다. macOS의 파일 시스템은 한글 이름의 NFC와 NFD를 같은 파일로 찾아 주기 때문에, 이름이 어긋난 링크가 macOS에서는 드러나지 않습니다. Linux는 이름을 바이트로 비교합니다. 이 검사는 `verify-linux`에 남아 있습니다.
+
+### PR에서 판정되지 않는 것
+
+`verify-macos`를 빼면서 PR에서 돌지 않게 된 검사입니다. 모두 야간 작업의 Verify 단계에서 발행 전에 돕니다.
+
+| 검사 | 깨뜨린 변경이 병합되면 |
+| --- | --- |
+| 교차 단위 no-JS 검사 (16건) | 그날 밤의 발행이 멈춤 |
+| E2E 묶음 (세 브라우저) | 같음 |
+| 수동 접근성 검토 기록의 대조 (E2E의 마지막 단계) | 같음. 묶인 파일이나 도구 버전을 검토 기록 없이 바꾼 변경이 PR의 판정을 통과함 |
+| macOS에서의 Rust 테스트, 단위 테스트, 빌드 | 같음. Linux에서는 통과하고 macOS에서만 실패하는 결함이 여기에 듭니다([나흘의 기록](#2026-12-28-나흘-동안의-러너-배정)에 한 번: 대소문자만 다른 폴더 이름을 만든 Rust 테스트) |
+
+미리 볼 길은 하나입니다. 소유자가 병합 전에 Mac에서 `just verify`를 돌립니다([Mac에서 직접 돌리기](#mac에서-직접-돌리기)). 묶인 파일을 바꾸는 변경 창과 Node나 Playwright를 올리는 변경 창에서는 이것을 병합 전에 꼭 합니다. 화면, 스타일, 사이트 스크립트를 크게 바꾼 PR에서는 권합니다.
 
 ### 보안
 
@@ -77,14 +93,14 @@ git ls-remote --tags https://github.com/actions/setup-node | tail
 
 ## Mac의 야간 판정
 
-발행하는 Mac의 Jenkins는 매일 0시대에 `develop`을 발행합니다. 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. Actions의 `verify-macos`가 부르는 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다.
+발행하는 Mac의 Jenkins는 매일 0시대에 `develop`을 발행합니다. 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. 전에 Actions의 `verify-macos`가 부르던 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다.
 
 ### 왜 여기서 돌리나
 
 소유자가 2026-12-28에 정했습니다. 브라우저 검사(교차 단위 검사와 E2E 묶음)는 GitHub의 macOS 러너 대신 Mac의 야간 작업이 발행 전에 돌립니다.
 
 - GitHub의 macOS 러너는 배정을 믿을 수 없었습니다. 나흘 동안 macOS 작업 35번 가운데 14번이 러너를 받지 못해 15분 뒤에 취소됐습니다([실측 기록](#2026-12-28-나흘-동안의-러너-배정)). 같은 기간 Linux 작업은 모두 2~3초 안에 러너를 받았습니다.
-- E2E 묶음은 Linux에서 시작되지 않습니다([두 운영체제를 쓰는 이유](#두-운영체제를-쓰는-이유)). 그래서 Linux 작업으로 옮길 수 없습니다.
+- E2E 묶음은 Linux에서 시작되지 않습니다([브라우저 검사가 여기서 돌지 않는 이유](#브라우저-검사가-여기서-돌지-않는-이유)). 그래서 Linux 작업으로 옮길 수 없습니다.
 - Mac에 GitHub의 자체 호스팅 러너를 붙이지 않습니다. 공개 저장소에서는 포크의 PR이 그 기계에서 코드를 돌릴 수 있어 GitHub 문서도 쓰지 말라고 권합니다. 이 Mac에는 볼트와 터널 인증 파일이 있습니다.
 - PR마다 Mac에서 돌리지 않습니다. 같은 이유입니다. 소유자가 검토해 병합한 코드만 이 Mac에서 돕니다.
 
@@ -97,13 +113,13 @@ git ls-remote --tags https://github.com/actions/setup-node | tail
 | PR에서 판정하는 것 | `verify-linux`와 `verify-macos` | `verify-linux`(브라우저가 필요 없는 전부와 링크 검사) |
 | 야간 작업의 Verify 단계 | Rust, 단위, 속성 테스트 | `just verify` 전체 |
 
-브라우저 검사를 깨뜨리는 변경이 병합되면 `develop`은 그날 밤 발행되지 않습니다. 화면, 스타일, 사이트 스크립트를 크게 바꾼 PR은 병합 전에 소유자가 Mac에서 `just verify`를 한 번 돌려 볼 수 있습니다([Mac에서 직접 돌리기](#mac에서-직접-돌리기)).
+브라우저 검사를 깨뜨리는 변경이 병합되면 `develop`은 그날 밤 발행되지 않습니다. 화면, 스타일, 사이트 스크립트를 크게 바꾼 PR은 병합 전에 소유자가 Mac에서 `just verify`를 한 번 돌려 볼 수 있습니다([Mac에서 직접 돌리기](#mac에서-직접-돌리기)). PR에서 돌지 않게 된 검사의 목록은 [PR에서 판정되지 않는 것](#pr에서-판정되지-않는-것)에 있습니다.
 
 ### 실패하면
 
 Verify 단계가 실패하면 Preprocess, Build Site, Deploy 단계가 돌지 않습니다. 볼트를 읽기 전이라 날짜도 쓰이지 않습니다. 알게 되는 길과 볼 곳은 [monitoring.md](monitoring.md)의 "발행이 검증 때문에 멈췄을 때"에 있습니다.
 
-Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러너에서 같은 레시피는 9~17분에, 이 Mac의 터미널에서는 1~3분대에 끝났습니다. 브라우저가 멈춰도 그 밤의 작업과 뒤에 줄 선 작업이 끝없이 기다리지 않게 하려는 것입니다. 시간 제한으로 끝난 실행은 Jenkins에서 "중단됨"으로 보입니다.
+Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러너에서 같은 레시피는 9~17분에, 이 Mac의 터미널에서는 1~3분대에 끝났습니다. Jenkins에서는 작업 전체(받기, 설치, 검증, 전처리, 빌드까지)가 6분 안에 끝났습니다([기록](#2026-12-30-jenkins에서-끝까지-통과)). 브라우저가 멈춰도 그 밤의 작업과 뒤에 줄 선 작업이 끝없이 기다리지 않게 하려는 것입니다. 시간 제한으로 끝난 실행은 Jenkins에서 "중단됨"으로 보입니다.
 
 ### 검증이 남기는 것과 발행
 
@@ -141,11 +157,13 @@ Verify 단계에는 45분의 시간 제한이 있습니다. GitHub의 macOS 러�
 1. (됨, 2026-12-29) 소유자가 Mac의 새로 받은 사본에서 `just verify`가 끝까지 통과하는 것을 봤습니다. 처음에는 macOS 27에서 Firefox가 열리지 않아 멈췄고, 변경 창에서 Playwright를 올린 뒤에 통과했습니다([기록](#2026-12-29-macos-27과-도구를-올린-변경-창)).
 2. (됨, 2026-12-29) 소유자가 Jenkins가 쓰는 Node를 `.node-version`과 같게 맞췄습니다(launchd 설정의 Node 경로, `mac-mini-restore.md`의 "Node를 올릴 때"). 이 변경을 병합하기 전에 마쳐야 하는 일입니다. 맞지 않으면 병합한 날 밤의 Verify 단계가 첫 줄에서 멈춥니다.
 3. (됨, 2026-12-29) 이 변경을 병합했습니다. 병합한 날 밤부터 적용됩니다. 첫 밤(2026-12-30)은 Verify 단계의 작업 지침 검사에서 멈춰 발행이 쉬었고, 원인을 고쳤습니다([기록](#2026-12-30-야간-작업의-첫-밤)). `Jenkinsfile`을 바꾼 뒤에는 밤을 기다리지 말고 Jenkins에서 작업을 한 번 돌려 봅니다. `RUN_DEPLOY`를 끄면 발행 없이 검증부터 빌드까지 확인할 수 있습니다. 다만 그 실행도 전처리 단계에서 발행일이 없는 글에 날짜를 씁니다.
-4. 야간 작업이 한 번 통과하면, 변경 창에서 `.github/workflows/verify.yml`의 `verify-macos`를 빼고 지침 문서의 판정 설명을 고칩니다. 그때까지는 Actions의 macOS 작업도 그대로 돕니다.
+4. (됨, 2026-12-30) 고친 것을 병합한 뒤 소유자가 Jenkins에서 작업을 한 번 돌렸고, Verify 단계가 끝까지 통과해 발행됐습니다([기록](#2026-12-30-jenkins에서-끝까지-통과)).
+5. (됨, 2026-12-30) 소유자가 연 변경 창에서 `.github/workflows/verify.yml`의 `verify-macos`를 빼고 지침 문서의 판정 설명을 고쳤습니다.
 
 ### 아직 확인하지 못한 것
 
-- Jenkins에서 이 단계가 끝까지 통과하는지와 걸리는 시간. 첫 밤에는 작업 지침 검사에서 멈춰서, 그 뒤의 검사(테스트, 빌드, 링크 검사, 브라우저 검사)는 Jenkins에서 아직 돌지 않았습니다. 이 저장소의 작업 세션에서는 Jenkins를 돌릴 수 없습니다.
+- 한밤에 혼자 도는 실행. Jenkins에서 끝까지 통과한 것은 소유자가 낮에 직접 돌린 실행 한 번입니다(2026-12-30). 사람이 없는 0시대의 실행에서 브라우저가 열리는지(화면 잠금, 잠자기)는 그날 밤에 처음 봅니다. 결과를 [실측 기록](#실측-기록)에 적습니다.
+- Verify 단계만의 정확한 시간. 작업 전체가 6분 안이라는 것만 사이트 밖에서 알 수 있습니다. 단계별 시간은 Jenkins의 화면에 있습니다. 이 저장소의 작업 세션에서는 Jenkins를 볼 수 없습니다.
 - 한밤의 부하에서 브라우저 검사가 흔들리는지. 다이어그램을 그리는 Chrome이 한밤에 늦게 뜬 적이 있습니다(`Jenkinsfile`의 Preprocess 단계 주석). 흔들림으로 발행이 멈추는 밤이 생기면 그 수를 여기에 적고 다시 정합니다. 다시 실행해서 통과시키는 설정은 넣지 않았습니다.
 - 2단계에서 발행 빌드를 GitHub Actions로 옮기면 이 자리도 함께 옮겨야 합니다. 그때는 E2E 묶음이 Linux에서 시작되어야 합니다.
 
@@ -166,7 +184,7 @@ Node 보안 패치를 포함해, 올리는 일은 변경 창에서만 합니다.
 
 1. `.node-version`을 고칩니다.
 2. `/resume`과 `/portfolio`의 16개 상태를 다시 검토해 새 검토 기록을 같은 PR에 넣습니다(`docs/ops/accessibility-review-template.md`).
-3. Actions의 `verify-macos`가 통과하는지 봅니다.
+3. 소유자가 Mac의 새로 받은 사본에서 새 Node로 `just verify`가 끝까지 통과하는지 봅니다([Mac에서 직접 돌리기](#mac에서-직접-돌리기)). PR의 판정(`verify-linux`)은 브라우저 검사와 검토 기록의 대조를 돌지 않으므로, 이 단계를 건너뛰면 병합한 날 밤의 발행이 멈출 수 있습니다.
 4. 병합한 날 Mac의 Node를 같은 값으로 바꾸고, launchd 설정의 Node 경로도 함께 바꿉니다. 전역으로 깐 `mmdc`도 새 Node로 옮깁니다(`docs/ops/mac-mini-restore.md`의 "Node를 올릴 때"). 야간 작업이 `just verify`를 부르므로 그날의 야간 작업 전에 마칩니다. Mac의 Node와 `.node-version`이 다른 채로 밤을 넘기면 그 밤은 발행되지 않습니다.
 
 의존성을 자동으로 올리는 PR은 켜지 않습니다. 같은 이유입니다.
@@ -181,7 +199,7 @@ Node 보안 패치를 포함해, 올리는 일은 변경 창에서만 합니다.
 | mermaid-cli (`mmdc`) | `verify.yml`의 `MERMAID_CLI_VERSION` | Mac은 `npm install -g`로 넣은 버전. 둘을 같이 올립니다 |
 | just, d2, typst | Homebrew의 최신판 | 러너와 Mac 모두 Homebrew. 실행 로그의 "tool versions"에 찍힙니다 |
 | Rust 컴파일러 | 러너 이미지의 stable, Mac은 Homebrew | 로그에 찍힙니다 |
-| 러너 이미지 | `verify.yml`의 `runs-on` | `ubuntu-24.04`, `macos-26` |
+| 러너 이미지 | `verify.yml`의 `runs-on` | `ubuntu-24.04` |
 | 액션 | `verify.yml`의 커밋 해시 | checkout v7.0.1, setup-node v7.2.0 |
 
 러너의 설치 순서는 `ops/verify/install-runner-tools.sh`에 있습니다. 개발 기계의 설치 순서는 `docs/ops/mac-mini-restore.md`의 "도구"입니다.
@@ -194,7 +212,7 @@ cd site && npx playwright install && cd ..   # 브라우저가 없을 때 한 �
 just verify
 ```
 
-GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 기록](#실측-기록)). 발행하는 Mac에서는 새로 받은 사본에서 처음 돌릴 때 3분대, 이어서 다시 돌릴 때 1분대였습니다(2026-12-29, 분 단위로 잰 값). 빠르게 볼 때는 `just verify-fast`를 씁니다.
+GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 기록](#실측-기록), 그 작업을 빼기 전). 발행하는 Mac에서는 새로 받은 사본에서 처음 돌릴 때 3분대, 이어서 다시 돌릴 때 1분대였습니다(2026-12-29, 분 단위로 잰 값). 빠르게 볼 때는 `just verify-fast`를 씁니다.
 
 이 명령들은 `content/`, `site/public/`, `site/dist/`를 픽스처의 것으로 덮어쓰고 시험용 글 하나를 `content/`에 남깁니다([검증이 남기는 것과 발행](#검증이-남기는-것과-발행)). 발행에 쓰는 작업 폴더가 아닌, 새로 받은 사본에서 돌리는 편이 안전합니다. 같은 폴더에서 돌렸다면, 발행은 실제 전처리를 다시 거친 뒤에 합니다. 야간 작업과 `just deploy`는 늘 실제 전처리부터 합니다.
 
@@ -210,12 +228,12 @@ GitHub의 macOS 러너에서 `just verify`는 9~15분 걸렸습니다([실측 �
 | `check-node-version: ERROR: node … is running` | Node가 `.node-version`과 다름 | 적힌 버전으로 바꿈 |
 | `check-harness: …` | 작업 지침이 한 도구에만 다르게 읽히게 됨: 한 줄 파일에 다른 내용, 도구 전용 설정이나 하위 지침 파일, 지침 속의 도구나 모델 이름, 끊긴 링크 | 줄마다 적힌 대로 고침. 규칙은 `AGENTS.md`나 `harness/`로 옮김. Jenkins의 작업 폴더에서만 나고 줄의 경로가 저장소에 없는 폴더라면, 작업 폴더에 git이 무시하지 않는 파일이 생긴 것. 그 폴더를 `.gitignore`에 넣음("작업 폴더에 남는 것과 검사") |
 | `MANUAL_WEB_ACCESSIBILITY_RECORD_INCOMPLETE` | 묶인 파일이나 도구 버전이 검토 기록과 다름. 기록 대조는 마지막 단계라서, 이 오류가 났다면 브라우저 테스트는 모두 통과한 것(테스트가 실패하면 `PLAYWRIGHT_VERIFICATION_FAILED`가 먼저 남) | 의도한 변경이면 변경 창에서 재검토. 아니면 묶인 파일을 건드린 변경을 되돌림 |
-| `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 판정 |
+| `STARTUP_TEARDOWN_FAILED` (Linux) | E2E를 Linux에서 돌림 | E2E는 macOS에서만 돎. 판정은 Mac의 야간 작업 |
 | `BROWSER_ENGINE_LAUNCH_FAILED` (`startup.browser.launch`) | Playwright의 브라우저가 없음 | `cd site && npx playwright install`. 야간 작업은 Install 단계가 받음 |
 | `BROWSER_PREFLIGHT_TIMEOUT` (`startup.browser.preflight`) | 브라우저 검사를 시작하기 전에 세 엔진을 한 번씩 열어 보는 점검이 2분 안에 끝나지 않음. 어느 엔진인지는 적히지 않음(Playwright가 엔진 하나를 여는 데 주는 시간이 3분이라 점검의 제한이 먼저 걸림) | 세 엔진을 따로 열어 어느 것이 멈추는지 봄. 운영체제가 Playwright의 브라우저 빌드보다 새로우면 변경 창에서 Playwright를 올림 |
 | `N diagram render(s) failed`, `mmdc needs a browser` | 다이어그램용 브라우저를 띄우지 못함 | `PUPPETEER_EXECUTABLE_PATH`를 headless-shell로 맞춤("Mac에서 직접 돌리기") |
 | `link-sweep: … has no emitted target`, `N undeclared broken link(s)` | 빌드 결과에 끊긴 내부 링크 | 링크나 파일 이름을 고침. 일부러 둔 것이면 `site/scripts/crossunit/known-broken-links.json`에 선언 |
-| 작업이 15분쯤 기다리다 시작하지 못하고 취소됨 ("not acquired by Runner") | GitHub가 macOS 러너를 배정하지 못함 | 실패한 작업만 다시 실행. 코드의 문제가 아님 |
+| 작업이 15분쯤 기다리다 시작하지 못하고 취소됨 ("not acquired by Runner") | GitHub가 러너를 배정하지 못함. macOS 작업에서 잦았고(그래서 그 작업을 뺌), Linux 작업에서는 본 적 없음 | 실패한 작업만 다시 실행. 코드의 문제가 아님 |
 
 실패한 테스트를 건너뛰거나 끄는 것으로 통과시키지 않습니다.
 
@@ -392,15 +410,35 @@ Jenkins의 Verify 단계로 돌린 것은 아닙니다. 터미널에서 돌렸�
 
 - **전에 드러나지 않은 까닭.** 터미널과 Actions에서는 cargo 홈이 홈 폴더에 있습니다. 작업 폴더 안에 두는 곳은 Jenkins뿐입니다. 전의 야간 작업은 작업 지침 검사를 부르지 않았습니다. 이 변경을 올릴 때 Jenkins에서 돌려 보지 못했습니다.
 - **검사가 약해졌는가.** 작업 지침 검사가 보지 않는 폴더가 하나 늘었습니다(`/.cargo/`). 저장소에 들어올 수 없는 빌드 캐시이고, 검사의 뜻(무시되는 것은 보지 않는다)은 그대로입니다.
-- **고친 뒤에도 못 본 것.** Verify 단계의 나머지와 그 뒤의 단계는 Jenkins에서 아직 돌지 않았습니다. 다음 실행이 다시 첫 시험입니다.
+- **고친 뒤에도 못 본 것.** Verify 단계의 나머지와 그 뒤의 단계는 Jenkins에서 아직 돌지 않았습니다. 다음 실행이 다시 첫 시험입니다. (같은 날 낮에 통과했습니다. 아래 기록.)
+
+### 2026-12-30: Jenkins에서 끝까지 통과
+
+`.cargo/`를 git이 무시하게 한 변경을 병합한 뒤, 소유자가 Jenkins에서 작업을 한 번 직접 돌렸습니다. `just verify` 전체(브라우저 검사 포함)가 Jenkins의 Verify 단계로 끝까지 통과한 첫 기록입니다.
+
+| 본 것 (사이트 밖에서, 읽기만) | 결과 |
+| --- | --- |
+| 고친 변경의 병합 | 10:38 KST |
+| 운영 사이트의 `/build.json` | 커밋이 그 병합 커밋, 지은 시각 10:44 KST |
+| 첫 화면 | 200 |
+| 감시자(`check-published-build.mjs --report-only`) | `fresh` |
+| 소유자의 말 | 발행됨 (11:01 KST) |
+
+읽은 것:
+
+- **Verify 단계가 통과했습니다.** 발행은 Verify 단계 뒤에만 돕니다(`site/tests/unit/nightly-verify-order.test.ts`가 지키는 순서). 그 병합 커밋으로 발행됐으므로, 그 커밋의 `just verify`가 Jenkins에서 통과한 것입니다. Jenkins의 기록을 직접 읽은 것은 아닙니다.
+- **걸린 시간.** 병합에서 사이트를 지은 시각까지 6분이 안 됩니다. 그 안에 받기, 설치, 검증, 실제 전처리가 들어 있습니다. Verify 단계만의 시간은 Jenkins의 화면에 있고 여기에는 적지 못했습니다. 45분 제한에는 넉넉합니다.
+- **조건.** 소유자가 낮에 직접 돌린 실행입니다. 사람이 없는 0시대의 실행은 그날 밤이 처음입니다.
+- **같은 날 연 변경 창에서 `verify-macos`를 뺐습니다.** 그 뒤의 판정 자리는 [GitHub Actions 판정](#github-actions-판정)과 [Mac의 야간 판정](#mac의-야간-판정)에 있습니다.
 
 ### 아직 재지 않은 것
 
-- Jenkins의 Verify 단계로 `just verify`를 돌린 결과와 걸린 시간. 그 Mac의 터미널에서 돌린 결과는 위 2026-12-29의 기록에 있습니다.
+- Jenkins의 Verify 단계만의 시간과, 사람이 없는 0시대의 실행 결과. 낮에 직접 돌린 실행은 통과했습니다(위 2026-12-30의 기록).
 - 포크에서 온 PR. 토큰이 읽기 전용이고 비밀이 없으므로 같은 결과여야 하지만, 실제 포크 PR로 본 적은 없습니다.
 
 ## 아직 판정에 들어가지 않은 것
 
 - **HIG 검사 묶음.** GitHub의 macOS 러너에서 네 번 돌려 네 번 모두 실패했습니다(2026-12-22). 러너의 성능 수치와 WebKit 시간 초과가 원인이라 러너에서는 판정하지 않습니다. Mac의 야간 검증에 넣을지는 소유자가 정합니다. 그 전까지는 묶인 화면을 바꾼 PR에서 사람이 Mac에서 `just verify-hig`를 돌립니다.
 - **HIG 검사 묶음은 야간 작업에도 없습니다.** 야간 작업의 Verify 단계는 `just verify`를 부르고([Mac의 야간 판정](#mac의-야간-판정)), `just verify-hig`는 부르지 않습니다.
-- **필수 검사와 브랜치 규칙.** 아직 켜지 않았습니다. 지금은 검사가 실패해도 병합이 막히지 않습니다. 필수 검사로 걸 것은 `verify-linux`입니다. `verify-macos`는 걸지 않습니다. 러너를 받지 못해 취소되는 일이 잦아(나흘 동안 35번 가운데 14번) 소유자가 브라우저 검사의 판정을 Mac의 야간 작업으로 옮기기로 정했고(2026-12-28), 야간 작업이 한 번 통과하면 이 작업을 워크플로에서 뺍니다. 규칙은 소유자가 켭니다.
+- **필수 검사와 브랜치 규칙.** 아직 켜지 않았습니다. 지금은 검사가 실패해도 병합이 막히지 않습니다. 필수 검사로 걸 것은 `verify-linux` 하나입니다. `verify-macos`는 2026-12-30의 변경 창에서 워크플로에서 뺐습니다. 러너를 받지 못해 취소되는 일이 잦아(나흘 동안 35번 가운데 14번) 소유자가 브라우저 검사의 판정을 Mac의 야간 작업으로 옮기기로 정했기 때문입니다(2026-12-28). 규칙은 소유자가 켭니다.
+- **검토 기록의 대조를 PR에서 돌리는 길.** 지금은 E2E의 마지막 단계라 브라우저와 macOS가 있어야 돕니다. 브라우저 없이 Linux에서 돌 수 있게 떼어 내면 묶인 파일을 검토 없이 바꾼 변경을 PR에서 다시 잡을 수 있습니다. 아직 하지 않았습니다.
