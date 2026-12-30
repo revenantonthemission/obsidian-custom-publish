@@ -2,7 +2,11 @@ pipeline {
     agent any
 
     triggers {
-        cron('H 0 * * *')
+        // The 5 o'clock hour, in Jenkins' time zone. This Mac is also used for
+        // other work; at the 0 o'clock hour the verification ran many times
+        // slower and timed out (docs/ops/verification.md, 2026-12-31). Jenkins
+        // registers a changed schedule only once a build has run with it.
+        cron('H 5 * * *')
     }
 
     parameters {
