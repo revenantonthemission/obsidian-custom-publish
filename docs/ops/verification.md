@@ -93,7 +93,7 @@ git ls-remote --tags https://github.com/actions/setup-node | tail
 
 ## Mac의 야간 판정
 
-발행하는 Mac의 Jenkins는 매일 0시대에 `develop`을 발행합니다. 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. 전에 Actions의 `verify-macos`가 부르던 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다.
+발행하는 Mac의 Jenkins는 매일 0시대에 `develop`을 발행합니다. 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. 전에 Actions의 `verify-macos`가 부르던 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다. `Jenkinsfile`은 보호 경로입니다(2026-12-30, [harness/rules/protected-paths.md](../../harness/rules/protected-paths.md)). 변경 창에서만 바꿉니다.
 
 ### 왜 여기서 돌리나
 

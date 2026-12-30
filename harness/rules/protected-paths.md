@@ -13,6 +13,7 @@
 | `.node-version` | 검토 기록이 Node의 정확한 버전에 묶여 있습니다. 올리는 절차는 `docs/ops/verification.md`에 있습니다 |
 | `site/verification/` | 사람이 서명한 기록입니다. 에이전트는 쓰지 않습니다 |
 | `.github/` | 판정자 자신입니다. 권한과 비밀의 경계가 여기 있습니다 |
+| `Jenkinsfile` | 야간 작업의 정의입니다. 그 Verify 단계가 브라우저 검사의 판정자이고, 이 파일이 볼트가 있는 Mac에서 무엇이 도는지와 무엇이 발행되는지를 정합니다. 바꾼 뒤에는 밤을 기다리지 않고 Jenkins에서 한 번 돌려 봅니다 |
 | `ops/verify/`, `Justfile`의 `verify` 계열 레시피 | "검증됨"의 정의입니다 |
 | `site/scripts/crossunit/known-broken-links.json`과 그 밖의 허용 목록, 임계값 | 넓히면 검사가 약해집니다 |
 | `AGENTS.md`, `harness/` | 지침 자체입니다 |

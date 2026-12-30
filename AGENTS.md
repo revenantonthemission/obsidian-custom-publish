@@ -64,7 +64,7 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 아래는 변경 창에서만 바꿉니다. 다른 일을 하는 PR이 함께 건드리지 않습니다. 목록과 이유는 [harness/rules/protected-paths.md](harness/rules/protected-paths.md)에 있습니다.
 
 - 수동 접근성 검토에 묶인 파일(`site/package.json`, 잠금 파일, `astro.config.mjs`, 주요 레이아웃과 스타일)과 `.node-version`
-- `.github/`, 검증과 측정 코드(`ops/verify/`, `Justfile`의 `verify` 레시피)
+- `.github/`, 야간 작업의 정의(`Jenkinsfile`), 검증과 측정 코드(`ops/verify/`, `Justfile`의 `verify` 레시피)
 - 이 지침 자체(`AGENTS.md`, `harness/`, 이 문서를 불러오는 한 줄 파일 `CLAUDE.md`와 `GEMINI.md`)와 결정 기록(`docs/decisions/`)
 
 사람이 서명한 기록은 대신 쓰지 않습니다. `site/verification/profile/manual-web-accessibility.json`이 그 예입니다.
