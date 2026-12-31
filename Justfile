@@ -91,11 +91,20 @@ verify-install:
 verify-harness:
     node ops/verify/check-harness.mjs
 
+# Compares the commits on this branch with origin/develop, by file name only.
+# Uncommitted edits are not seen. Exit 3 when a protected path is changed:
+# such a pull request needs the owner's approval as a change window
+# (harness/rules/protected-paths.md). Another base: just verify-protected-paths origin/main
+#
+# Does this branch change a protected path?
+verify-protected-paths base="origin/develop":
+    node ops/verify/check-protected-paths.mjs --base "{{base}}"
+
 # Runs on Linux and macOS.
 #
 # Rust tests, fixture preprocess, unit and property tests, site build (no browser).
 verify-fast: (verify-node "--overridable") verify-harness
-    node --test ops/verify/check-node-version.test.mjs ops/verify/check-harness.test.mjs ops/watch/check-published-build.test.mjs ops/watch/ping-heartbeat.test.mjs
+    node --test ops/verify/check-node-version.test.mjs ops/verify/check-harness.test.mjs ops/verify/check-protected-paths.test.mjs ops/verify/branch-rules.test.mjs ops/watch/check-published-build.test.mjs ops/watch/ping-heartbeat.test.mjs
     cargo build --release --locked --manifest-path preprocessor/Cargo.toml
     cargo test --release --locked --manifest-path preprocessor/Cargo.toml
     ./preprocessor/target/release/obsidian-press ./fixtures/vault/Notes {{content}} --pages ./fixtures/vault/Pages
