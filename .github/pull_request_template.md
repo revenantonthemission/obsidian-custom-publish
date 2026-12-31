@@ -14,6 +14,7 @@
 
 <!--
 아래를 건드렸는지 적습니다. 건드렸다면 이유와 소유자의 승인 여부를 적습니다.
+보호 경로(harness/rules/protected-paths.md)를 건드렸는지는 `just verify-protected-paths`가 알려 줍니다. 건드렸다면 이 PR은 변경 창입니다.
 - 야간 발행 경로: Jenkinsfile, Justfile의 deploy 레시피
 - 수동 접근성 검토 기록에 묶인 파일: site/package.json, 잠금 파일, astro.config.mjs, 검토 대상 화면, .node-version
 - .github/, 운영 설정(ops/)
