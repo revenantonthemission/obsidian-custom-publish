@@ -1,0 +1,76 @@
+# Protected paths: files a pull request may change only as a change window.
+#
+# The rule and the reason for each entry: harness/rules/protected-paths.md
+# How the check runs and how the owner approves: docs/ops/branch-rules.md
+#
+# One entry per line. An entry ending in "/" covers everything under that
+# directory; any other entry is one exact file. No wildcards. Names are
+# compared without regard to letter case, because the Mac's file system
+# treats AGENTS.md and agents.md as one file.
+#
+# The check that enforces this list runs from the copy on the default branch,
+# so a change here takes effect once it reaches `main`.
+
+# The working instructions.
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+harness/
+
+# What judges a pull request: the workflows, the definition of "verified",
+# the test runners' configuration, and what the checks compare against.
+.github/
+Justfile
+ops/verify/
+site/playwright.config.ts
+site/playwright.crossunit.config.ts
+site/playwright.hig.config.ts
+site/vitest.config.ts
+site/vitest.pbt.config.ts
+site/scripts/crossunit/
+site/scripts/profile/asset-budget.mjs
+site/scripts/profile/font-allowlist.json
+
+# What publishes every night and what judges the published site.
+Jenkinsfile
+ops/watch/
+site/scripts/post-deploy-check.mjs
+site/scripts/slo-report.mjs
+site/scripts/check-drift.mjs
+site/config/drift-baseline.json
+
+# What keeps a note's own HTML from reaching the page unfiltered. The site
+# sends no Content-Security-Policy, so this list is the only guard.
+site/src/lib/html-allowlist.ts
+
+# Records a person signs, and decisions the owner made.
+site/verification/
+docs/decisions/
+
+# Bound to the manual accessibility review: the Node version and every source
+# named in site/scripts/profile/accessibility-review-contract.mjs. A test
+# keeps this block equal to that file.
+.node-version
+site/astro.config.mjs
+site/package-lock.json
+site/package.json
+site/scripts/profile/accessibility-review-contract.mjs
+site/scripts/profile/astro-profile-integration.mjs
+site/scripts/profile/clean-profile-build.mjs
+site/scripts/profile/preview-supervisor.mjs
+site/scripts/profile/profile-paths.mjs
+site/scripts/profile/request-ledger.mjs
+site/src/components/Header.astro
+site/src/components/profile/
+site/src/islands/MobileNav.tsx
+site/src/layouts/BaseLayout.astro
+site/src/lib/layout/
+site/src/lib/navigation.ts
+site/src/pages/portfolio.astro
+site/src/pages/resume.astro
+site/src/styles/base.css
+site/src/styles/chrome.css
+site/src/styles/fonts.css
+site/src/styles/global.css
+site/src/styles/profile/
+site/src/styles/tokens.css
