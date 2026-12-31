@@ -15,7 +15,7 @@
 | 워크플로가 비밀을 읽는가 | 워크플로 파일에서 `secrets.` 검색 | `verify.yml`: 없음. `watch.yml`: 하트비트 주소 하나, `watch` 환경에서만 | 2026-12-25 |
 | 포크의 코드가 권한을 얻는가 | `pull_request_target` 검색 | `protected-paths.yml` 하나만 씁니다. PR의 코드를 받지 않고 바뀐 파일의 이름만 읽으며, 토큰은 읽기 전용이고 비밀이 없습니다. 이 조건은 `ops/verify/check-protected-paths.test.mjs`가 검사합니다 | 2026-12-25 |
 | 외부 액션의 고정 | 워크플로 파일의 `uses:` | 모두 커밋 해시. `git ls-remote --tags`로 태그와 대조함 | 2026-12-25 |
-| 브랜치 규칙 | 저장소 API의 `rulesets`, 브랜치 보호 | 규칙 없음. `develop`과 `main` 모두 보호되지 않음. 규칙의 정의는 `docs/ops/rulesets/`에 있고 소유자가 켭니다([branch-rules.md](branch-rules.md)) | 2026-12-25 |
+| 브랜치 규칙 | 저장소 API의 `rulesets` | 규칙 세트 하나가 켜져 있음(Active). `develop`과 `main`에 PR 필수, `verify-linux` 필수, 강제 push와 삭제 차단, 병합 커밋만. 건너뛸 수 있는 대상이 비어 있고 저장소의 정의(`docs/ops/rulesets/01-develop-main-base.json`)와 같음. 둘째 규칙 세트(경로 검사)는 아직 없음([branch-rules.md](branch-rules.md)) | 2027-01-01 |
 | 필수 검사가 건너뛰어지거나 이름이 겹치지 않는가 | `node --test ops/verify/branch-rules.test.mjs` | 필수 검사 둘(`verify-linux`, `protected-paths`)은 조건 없이 돌거나 `always()`로 돌고, 같은 이름의 작업이 없음 | 2026-12-25 |
 | 남아 있는 작업 브랜치 | 저장소 API의 `branches` | `develop`과 `main` 말고 작업 브랜치 4개. 병합이 끝난 것은 지움 | 2026-12-25 |
 | 의존성 자동 갱신 | 저장소 API의 `security_and_analysis` | Dependabot security updates 꺼짐. 일부러 끈 상태입니다([verification.md](verification.md)의 "Node를 올리는 절차") | 2026-12-25 |
