@@ -245,6 +245,10 @@ test.describe('graph page (W8; FR5.6)', () => {
     });
     await expect(hubRow.getByRole('link', { name: 'Simple Post', exact: true })).toBeVisible();
     expect(undersized(await measureTargets(page, '.graph-list a'), TARGET)).toEqual([]);
+    const related = hubRow.getByRole('link', { name: 'Simple Post', exact: true });
+    const restColor = await related.evaluate((link) => getComputedStyle(link).color);
+    await related.hover();
+    await expect(related).not.toHaveCSS('color', restColor);
     await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
     const href = await page.evaluate(() =>
       document.activeElement?.closest('[role="tabpanel"]')

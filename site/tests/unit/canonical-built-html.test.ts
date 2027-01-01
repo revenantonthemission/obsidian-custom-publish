@@ -1,7 +1,9 @@
-// Every built page names its own address as canonical, in the one form the site
-// links with: no trailing slash, each segment encoded once. A page that passes
-// no `canonicalUrl` to BaseLayout falls back to the site root, which tells a
-// search engine that the page is a copy of the homepage.
+// Every built page names its own address as canonical, without a trailing
+// slash. A page that passes no `canonicalUrl` to BaseLayout falls back to the
+// site root, which tells a search engine that the page is a copy of the
+// homepage. Addresses are compared as a browser reads them, so a post that
+// writes a Korean slug raw and a tag page that writes it encoded are both its
+// own address, and one encoded twice is not.
 // Reads the run's shared default build (support/astro-build.ts) and only reads
 // it. Needs the fixture content first (`just preprocess`), as the unit suite does.
 import { readFileSync, readdirSync } from 'node:fs';
@@ -10,6 +12,7 @@ import { beforeAll, describe, expect, test } from 'vitest';
 
 import { sharedDefaultBuild } from './support/astro-build.js';
 import { SITE_URL } from '../../src/lib/site.js';
+import { encodePath } from '../../src/lib/tag-urls.mjs';
 
 /**
  * Pages that still name the site root:
@@ -46,9 +49,9 @@ describe('canonical addresses in the built HTML', () => {
     const wrong = [...pages]
       .filter(([route]) => !NOT_SELF_CANONICAL.test(route))
       .filter(([route, { canonical, ogUrl }]) => {
-        const own = route === '/' ? SITE_URL : `${SITE_URL}${route}`;
+        const own = new URL(encodePath(route), SITE_URL).href;
         return ![canonical, ogUrl].every(
-          (found) => found.length === 1 && decodeURI(found[0]!) === own
+          (found) => found.length === 1 && new URL(found[0]!).href === own
         );
       })
       .map(([route, { canonical, ogUrl }]) => `${route}: ${canonical} | ${ogUrl}`);
