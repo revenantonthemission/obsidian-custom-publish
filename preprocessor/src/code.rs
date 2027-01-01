@@ -394,6 +394,16 @@ impl CodeMask {
         hidden
     }
 
+    /// Keep `piece` out of the passes to come: the mark that stands for it.
+    /// `restore` writes `piece` where the mark stands, as it is given here.
+    /// A pass that writes text of its own uses this for the parts that no
+    /// later pass may read: `piece` holds no mark.
+    pub fn keep(&mut self, piece: String) -> String {
+        let mark = format!("{MASK_OPEN}{}{MASK_CLOSE}", self.pieces.len());
+        self.pieces.push(piece);
+        mark
+    }
+
     /// Put the code and the math back. A mark that a pass copied comes back
     /// in every copy. A mark character that is not part of a mark of this mask is
     /// dropped.
