@@ -182,7 +182,9 @@ struct MarkerRecognition {
 ///
 /// Handles: frontmatter stripping, image embed conversion, transclusion inlining,
 /// wikilink conversion, and diagram rendering (D2, Typst, Mermaid).
-/// Leaves footnotes and callouts as written: the site's renderer reads them.
+/// Leaves callouts and footnotes with a label as written: the site's renderer
+/// reads them. A footnote written in a sentence (`^[…]`) becomes one with a
+/// label (`inline_notes.rs`).
 pub fn transform_content(index: &VaultIndex, post_idx: usize) -> String {
     transform_content_with_assets(index, post_idx, None).0
 }
@@ -274,6 +276,13 @@ pub fn transform_note(
     let mut images = embeds.images;
     images.sort();
     images.dedup();
+    // A footnote written in a sentence (`^[…]`) becomes a reference with a
+    // label and a definition behind the last line: the only form of a
+    // footnote the site's Markdown reader knows. Over the note and what it
+    // embeds, so one page counts its labels once. Before the links: the
+    // brackets of `^[[[노트]] 를 보세요]` are the footnote's first, and the
+    // passes below then read the definition like any other line.
+    let content = crate::inline_notes::as_labelled(&content);
     let content = convert_wikilinks(&content, index, post_idx, kinds, &mask);
     let content = convert_markdown_links(&content, index, post_idx, kinds, &mask);
     let content = if is_hub {
@@ -386,6 +395,10 @@ impl HighlightClass {
 /// between `==` delimiters, an empty body never matches, and text outside
 /// pairs stays literal. Calls `f` with each captured body. Returns the
 /// transformed text.
+///
+/// A backslash makes the punctuation behind it text, as Markdown reads it:
+/// the `=` of `\==` opens and closes nothing. The backslash stays in the
+/// text; the site's Markdown reader takes it out.
 pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> String) -> String {
     transform_outside_fences(content, |line| {
         let mut result = String::new();
@@ -394,7 +407,16 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
         let mut i = 0;
         let chars: Vec<char> = line.chars().collect();
         while i < chars.len() {
-            if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
+            if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
+                // Outside a pair the two characters stay where they are.
+                // Inside one they are part of the body, which is cut out of
+                // the line as a whole when the pair closes.
+                if !inside {
+                    result.push(chars[i]);
+                    result.push(chars[i + 1]);
+                }
+                i += 2;
+            } else if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
                 if !inside {
                     inside = true;
                     body_start = i + 2;
@@ -3523,6 +3545,38 @@ mod tests {
     fn convert_highlights_default_still_unchanged_after_equals_rule() {
         let result = convert_highlights("==plain==");
         assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    // --- A backslash before `=` (syntax row c12) ---
+
+    #[test]
+    fn convert_highlights_a_backslash_turns_the_delimiters_into_text() {
+        // The backslashes stay: the site's Markdown reader takes them out
+        // and shows `==형광 아님==`.
+        assert_eq!(convert_highlights(r"\==형광 아님\=="), r"\==형광 아님\==");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_opener_leaves_the_rest_text() {
+        assert_eq!(convert_highlights(r"\==x=="), r"\==x==");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_equals_inside_a_pair_does_not_close_it() {
+        assert_eq!(convert_highlights(r"==a\==b=="), r"<mark>a\==b</mark>");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_backslash_escapes_nothing() {
+        assert_eq!(convert_highlights(r"\\==x=="), r"\\<mark>x</mark>");
+    }
+
+    #[test]
+    fn convert_highlights_a_backslash_before_a_letter_is_a_backslash() {
+        assert_eq!(
+            convert_highlights(r"C:\dir ==x=="),
+            r"C:\dir <mark>x</mark>"
+        );
     }
 
     #[test]

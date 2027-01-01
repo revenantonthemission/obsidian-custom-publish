@@ -24,6 +24,7 @@ import { rehypeAllowedHtml, removedHtml } from './html-allowlist';
 import { assetImageSize } from './image-size';
 import { rehypeImageSizeSyntax } from './image-size-syntax';
 import { textWithLineBreaks } from './line-breaks';
+import { remarkTaskMarks } from './task-marks';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
 // every syntax color reaches 4.5:1 on the code panel token --c-code-bg
 // (tests/unit/hig-tokens.test.ts recomputes that from these files).
@@ -400,6 +401,9 @@ function createProcessor(homeSections: boolean) {
       // singleTilde: false — Obsidian only treats ~~text~~ as strikethrough;
       // the GFM default would corrupt literals like H~2~O.
       .use(remarkGfm, { singleTilde: false })
+      // `- [?] 글`: a task marked with a character other than `x` is a
+      // checked task, as Obsidian shows it (task-marks.ts).
+      .use(remarkTaskMarks)
       // CommonMark flanking rules break **bold**은 when emphasis touches CJK
       // text or particles; this extension relaxes them the way Obsidian does.
       .use(remarkCjkFriendly)
