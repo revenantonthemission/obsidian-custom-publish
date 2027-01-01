@@ -1,6 +1,6 @@
 export type SyntaxKind = 'core' | 'setting' | 'policy' | 'site' | 'plugin';
 export type SyntaxStatus = 'same' | 'gap';
-export type SyntaxGround = 'stated' | 'port' | 'report' | 'known' | 'own';
+export type SyntaxGround = 'seen' | 'stated' | 'port' | 'report' | 'known' | 'own';
 
 /** A check on a JSON file the preprocessor wrote: the array at `field`. */
 export interface JsonCheck {
