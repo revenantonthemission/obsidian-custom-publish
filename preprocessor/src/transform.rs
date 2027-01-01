@@ -797,31 +797,49 @@ enum Part {
 
 /// One embed of a note on a line: `![[Note]]`, `![[Note#Heading]]` or
 /// `![[Note#^block-id]]`, or one of the last two without the name of a
-/// note, for a part of the note it is written in.
+/// note, for a part of the note it is written in. Each may carry a bar and
+/// words behind it: `![[Note|words]]`.
 pub(crate) struct NoteEmbed<'l> {
     /// Where it stands in its line.
     pub(crate) range: std::ops::Range<usize>,
-    /// The name of the note as it stands in the line. `None` names the note
-    /// the embed is written in.
+    /// The name of the note as it stands in the line, without a bar and
+    /// what follows it. `None` names the note the embed is written in.
     pub(crate) name: Option<&'l str>,
-    block: Option<&'l str>,
-    heading: Option<&'l str>,
+    pub(crate) block: Option<&'l str>,
+    pub(crate) heading: Option<&'l str>,
+    /// The bar and the words behind it, as they stand in the line: `|words`,
+    /// or `\|words` as a table has it. Empty without a bar.
+    ///
+    /// Obsidian brings the note whatever the words are: they do not choose
+    /// what is embedded. The site shows no title above an embedded note, so
+    /// it has no place for them; they stay only where the embed is left as
+    /// words or as a link.
+    bar: &'l str,
 }
 
 /// The embeds of notes on `line`, in the order they stand in.
 ///
-/// An embed with a name is what the catalog's check reads
-/// (`TRANSCLUSION_RE`), match for match. An embed without a name counts
-/// only where it shares no character with one of those.
+/// This is the one reading of an embed of a note: the transform brings what
+/// it names, the catalog's check keeps site pages and the retired note out
+/// by it (`catalog.rs`, `check_embeds`), and the check that stops a run
+/// looks its names up (`stops.rs`). An embed with a name is a match of
+/// `TRANSCLUSION_RE`. An embed without a name counts only where it shares
+/// no character with one of those.
 pub(crate) fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
     let mut embeds: Vec<NoteEmbed<'_>> = TRANSCLUSION_RE
         .captures_iter(line)
         .filter_map(|caps| {
+            let range = caps.get(0)?.range();
+            let barred = NoteEmbed::with_a_bar(line, range.clone());
+            if let Some(embed) = barred.filter(|embed| embed.name.is_some()) {
+                return Some(embed);
+            }
             Some(NoteEmbed {
-                range: caps.get(0)?.range(),
+                range,
                 name: Some(caps.get(1)?.as_str().trim()),
                 block: caps.get(2).map(|id| id.as_str()),
                 heading: caps.get(3).map(|heading| heading.as_str().trim()),
+                bar: "",
             })
         })
         .collect();
@@ -834,16 +852,75 @@ pub(crate) fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
             .iter()
             .all(|embed| embed.range.end <= range.start || range.end <= embed.range.start);
         if apart {
+            let barred = NoteEmbed::with_a_bar(line, range.clone());
+            if let Some(embed) = barred.filter(|embed| embed.name.is_none()) {
+                embeds.push(embed);
+                continue;
+            }
             embeds.push(NoteEmbed {
                 range,
                 name: None,
                 block: caps.get(1).map(|id| id.as_str()),
                 heading: caps.get(2).map(|heading| heading.as_str().trim()),
+                bar: "",
             });
         }
     }
     embeds.sort_by_key(|embed| embed.range.start);
     embeds
+}
+
+impl<'l> NoteEmbed<'l> {
+    /// The embed that stands at `range` in `line`, `![[…]]`, read with the
+    /// bar between its brackets: `![[Note|words]]`,
+    /// `![[Note#Heading|words]]`, `![[Note#^block-id|words]]`, or one of
+    /// the last two without a name.
+    ///
+    /// The first bar ends what the embed names, as it ends the target of a
+    /// link. A backslash right before it belongs to the bar: that is how a
+    /// table writes one. The name and the part are then read as
+    /// `TRANSCLUSION_RE` and `OWN_EMBED_RE` read them without a bar.
+    ///
+    /// `None` where there is no bar, and where what stands before it names
+    /// nothing: no name and no part, or a `#` with nothing behind it. Such
+    /// an embed is read as it was before bars were.
+    fn with_a_bar(line: &'l str, range: std::ops::Range<usize>) -> Option<Self> {
+        let inside = &line[range.start + "![[".len()..range.end - "]]".len()];
+        let at = inside.find('|')?;
+        let named = &inside[..at];
+        let named = named.strip_suffix('\\').unwrap_or(named);
+        let bar = &inside[named.len()..];
+
+        let (name, part) = match named.split_once('#') {
+            Some((name, part)) => (name, Some(part)),
+            None => (named, None),
+        };
+        let name = Some(name.trim()).filter(|name| !name.is_empty());
+        let (block, heading) = match part {
+            None if name.is_none() => return None,
+            None => (None, None),
+            Some(part) => {
+                let id = part.strip_prefix('^').filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                });
+                match id {
+                    Some(id) => (Some(id), None),
+                    None if part.trim().is_empty() => return None,
+                    None => (None, Some(part.trim())),
+                }
+            }
+        };
+        Some(NoteEmbed {
+            range,
+            name,
+            block,
+            heading,
+            bar,
+        })
+    }
 }
 
 /// What stands in the place of an embed.
@@ -1006,12 +1083,15 @@ impl Embeds<'_> {
             None => self.reading.last().map(|(note, _)| *note),
         };
         let heading = embed.heading.map(|heading| mask.restore(heading));
+        // The words of an embed that brings nothing: what it names, and the
+        // bar with what follows it, as the line has them.
+        let bar = embed.bar;
         let Some(target) = target else {
             let name = embed.name.unwrap_or("");
             return Named::Words(match (embed.block, embed.heading) {
-                (Some(id), _) => format!("{name}#^{id}"),
-                (None, Some(heading)) => format!("{name}#{heading}"),
-                (None, None) => name.to_string(),
+                (Some(id), _) => format!("{name}#^{id}{bar}"),
+                (None, Some(heading)) => format!("{name}#{heading}{bar}"),
+                (None, None) => format!("{name}{bar}"),
             });
         };
         let part = match (embed.block, &heading) {
@@ -1088,9 +1168,9 @@ impl Embeds<'_> {
             // without one a link to the place stays.
             return match (embed.name, embed.block, embed.heading) {
                 (None, _, _) => link(),
-                (Some(name), Some(id), _) => Named::Words(format!("{name}#^{id}")),
-                (Some(name), None, Some(heading)) => Named::Words(format!("{name}#{heading}")),
-                (Some(name), None, None) => Named::Words(name.to_string()),
+                (Some(name), Some(id), _) => Named::Words(format!("{name}#^{id}{bar}")),
+                (Some(name), None, Some(heading)) => Named::Words(format!("{name}#{heading}{bar}")),
+                (Some(name), None, None) => Named::Words(format!("{name}{bar}")),
             };
         };
 
@@ -2744,6 +2824,87 @@ mod tests {
         let line = "한글 ![[Note]]";
         let embeds = note_embeds(line);
         assert_eq!(&line[embeds[0].range.clone()], "![[Note]]");
+    }
+
+    /// `(name, block, heading, bar)` of each embed of a note on `line`.
+    fn barred_embeds_on(line: &str) -> Vec<(Option<&str>, Option<&str>, Option<&str>, &str)> {
+        note_embeds(line)
+            .into_iter()
+            .map(|embed| (embed.name, embed.block, embed.heading, embed.bar))
+            .collect()
+    }
+
+    #[test]
+    fn test_an_embed_is_read_in_front_of_its_bar() {
+        assert_eq!(
+            barred_embeds_on("![[Note|글]] 과 ![[ Note #Heading |글]] 과 ![[Note#^b-1|글]]"),
+            [
+                (Some("Note"), None, None, "|글"),
+                (Some("Note"), None, Some("Heading"), "|글"),
+                (Some("Note"), Some("b-1"), None, "|글"),
+            ]
+        );
+        // Without a name: a part of the note the embed is written in.
+        assert_eq!(
+            barred_embeds_on("![[#^b-1|글]] 과 ![[#제목 하나|글]]"),
+            [
+                (None, Some("b-1"), None, "|글"),
+                (None, None, Some("제목 하나"), "|글"),
+            ]
+        );
+        // The first bar ends the name. What follows it is words, whatever
+        // it holds.
+        assert_eq!(
+            barred_embeds_on("![[Note|글#제목]] 과 ![[Note|하나|둘]] 과 ![[Note|]]"),
+            [
+                (Some("Note"), None, None, "|글#제목"),
+                (Some("Note"), None, None, "|하나|둘"),
+                (Some("Note"), None, None, "|"),
+            ]
+        );
+        // In a table the bar carries a backslash, which is part of the bar.
+        assert_eq!(
+            barred_embeds_on("| ![[Note\\|글]] | ![[Note#제목\\|글]] |"),
+            [
+                (Some("Note"), None, None, "\\|글"),
+                (Some("Note"), None, Some("제목"), "\\|글"),
+            ]
+        );
+        // An id holds letters, digits and `-`. Anything else after `^` is a
+        // heading, as without a bar.
+        assert_eq!(
+            barred_embeds_on("![[Note#^한글|글]]"),
+            [(Some("Note"), None, Some("^한글"), "|글")]
+        );
+        // Without a bar nothing changes.
+        assert_eq!(
+            barred_embeds_on("![[Note]] 과 ![[Note#Heading]]"),
+            [
+                (Some("Note"), None, None, ""),
+                (Some("Note"), None, Some("Heading"), ""),
+            ]
+        );
+        // Each embed says where it stands, bar and words included.
+        let line = "한글 ![[Note|글]] 뒤";
+        let embeds = note_embeds(line);
+        assert_eq!(&line[embeds[0].range.clone()], "![[Note|글]]");
+    }
+
+    #[test]
+    fn test_what_names_nothing_before_a_bar_is_read_as_without_the_rule() {
+        // No name and no part: the words are the name, as before.
+        assert_eq!(
+            barred_embeds_on("![[|글]] 과 ![[ |글]]"),
+            [(Some("|글"), None, None, ""), (Some("|글"), None, None, ""),]
+        );
+        // A `#` with nothing behind it.
+        assert_eq!(
+            barred_embeds_on("![[Note#|글]] 과 ![[#|글]]"),
+            [
+                (Some("Note"), None, Some("|글"), ""),
+                (None, None, Some("|글"), ""),
+            ]
+        );
     }
 
     /// Where the pattern without a name and the pattern with one share

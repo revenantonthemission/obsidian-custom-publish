@@ -1278,11 +1278,11 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '이름 뒤에 막대가 붙은 노트 임베드 ![[노트|글]]',
     kind: 'core',
-    status: 'gap',
-    restsOn: ['known'],
-    today: '노트를 가져오지 않고 `노트|글`이 글자로 나옵니다. 빌드가 알리지 않습니다.',
+    status: 'same',
+    restsOn: ['report'],
     html: [/대상 노트의 첫 문단/],
-    noHtml: [/Target Note\|/],
+    // The words behind the bar name nothing and are not shown.
+    noHtml: [/Target Note\|/, /다른 이름/],
   },
 
   // ── 블록 ID
