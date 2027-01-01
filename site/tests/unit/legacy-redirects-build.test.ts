@@ -2,7 +2,8 @@
 // performance-design.md §1.1, §3.2). Reads the run's shared default build
 // (support/astro-build.ts) and only reads it, never site/dist:
 // - the build's own build-done hook writes `_redirects.json`, one rule per
-//   built tag page plus the two fixed rules;
+//   built tag page plus the two fixed rules, plus the retired addresses that
+//   apply to this build (retired-addresses.test.ts has their rules);
 // - the three pages live only under /writing;
 // - grouped.css, now carrying the back link's rules, stays inlined, under
 //   Vite's 4096-byte per-stylesheet inline limit, so no page gains a request;
@@ -12,6 +13,7 @@ import { beforeAll, describe, expect, test } from 'vitest';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
+import { readRetiredAddresses } from '../../scripts/build/retired-addresses.mjs';
 import { sharedDefaultBuild } from './support/astro-build.js';
 
 const INLINE_LIMIT_BYTES = 4096;
@@ -41,7 +43,7 @@ function tagPageKeys(): string[] {
 }
 
 describe('the built site (U3)', () => {
-  test('holds _redirects.json with one rule per built tag page plus two', () => {
+  test('holds _redirects.json with one rule per built tag page plus two', async () => {
     const table = JSON.parse(readFileSync(join(outDir, '_redirects.json'), 'utf8')) as {
       version: number;
       rules: { from: string; to: string }[];
@@ -49,7 +51,15 @@ describe('the built site (U3)', () => {
     const keys = tagPageKeys();
     expect(keys.length).toBeGreaterThan(5);
     expect(table.version).toBe(1);
-    expect(table.rules).toHaveLength(keys.length + 2);
+    // Of the committed retired addresses, exactly those that hold for this build.
+    const isPage = (address: string) => existsSync(join(outDir, address, 'index.html'));
+    const retired = (await readRetiredAddresses())
+      .filter((row) => !isPage(row.from) && isPage(row.to))
+      .flatMap(({ from, to }) =>
+        [...new Set([from, from.normalize('NFD')])].map((f) => ({ from: f, to }))
+      );
+    expect(table.rules).toHaveLength(keys.length + 2 + retired.length);
+    expect(table.rules).toEqual(expect.arrayContaining(retired));
     expect(table.rules).toContainEqual({ from: '/tags', to: '/writing/tags' });
     expect(table.rules).toContainEqual({ from: '/graph', to: '/writing/graph' });
     for (const key of keys) {
