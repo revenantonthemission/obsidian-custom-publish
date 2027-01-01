@@ -10,6 +10,7 @@ use serde::Serialize;
 
 use crate::syntax::{
     BLOCK_REF_STRIP_RE, EMBED_OR_WIKILINK_RE, HTML_TAG_RE, INLINE_MARKDOWN_RE, MARKDOWN_LINK_RE,
+    is_text_by_a_backslash,
 };
 use crate::transform::{strip_frontmatter, strip_marker_prefixes};
 use crate::types::VaultIndex;
@@ -158,8 +159,12 @@ fn strip_markdown(content: &str) -> String {
         // 5. Strip HTML tags (callout divs, anchors, etc.)
         let line = HTML_TAG_RE.replace_all(line, "");
 
-        // 6. Strip wikilinks/embeds: [[target|display]] -> display
+        // 6. Strip wikilinks/embeds: [[target|display]] -> display. A link
+        // that a backslash turned into text (`\[[Note]]`) stays as written.
         let line = EMBED_OR_WIKILINK_RE.replace_all(&line, |caps: &regex::Captures| {
+            if is_text_by_a_backslash(&line, caps) {
+                return caps[0].to_string();
+            }
             caps.get(2)
                 .or_else(|| caps.get(1))
                 .map(|m| m.as_str().to_string())

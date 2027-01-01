@@ -761,10 +761,8 @@ export const rows = Object.freeze([
     family: '링크',
     name: '백슬래시로 막은 \\[[노트]] 는 글자',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['known'],
-    today:
-      '링크로 읽습니다. 링크의 태그가 글자로 보이고, 이름이 가리키는 노트가 없으면 발행이 멈춥니다.',
     text: [/\[\[Target Note\]\]/],
     noText: [/<a href/],
     noHtml: [/<a href="\/posts\/target-note/],

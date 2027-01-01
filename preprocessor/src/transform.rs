@@ -14,7 +14,7 @@ use crate::layout::{
 };
 use crate::syntax::{
     BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, OWN_EMBED_RE, TRANSCLUSION_RE,
-    WIKILINK_RE, frontmatter_range,
+    frontmatter_range, replace_wikilinks,
 };
 use crate::types::VaultIndex;
 use crate::warnings::{self, Kind};
@@ -1325,49 +1325,46 @@ fn convert_wikilinks(
 ) -> String {
     let kind_of = |idx: usize| kinds.map_or(EntryKind::Post, |k| k[idx]);
     transform_outside_fences(content, |line| {
-        WIKILINK_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                // A link that is made is made from the text as written. A
-                // link that is not made leaves its text as it stands in the
-                // line (`shown`).
-                let target_shown = caps[1].trim();
-                let target_name = mask.restore(target_shown);
-                let target_name = target_name.as_str();
-                let heading_shown = caps.get(2).map(|m| m.as_str().trim());
-                let heading_raw = heading_shown.map(|heading| mask.restore(heading));
-                let heading_raw = heading_raw.as_deref();
-                let alias_shown = caps.get(3).map(|m| m.as_str().trim());
-                let alias = alias_shown.map(|alias| mask.restore(alias));
-                let alias = alias.as_deref();
+        // A link that a backslash turned into text (`\[[Note]]`) is not
+        // among them and stays as written (`syntax::wikilinks`).
+        replace_wikilinks(line, |caps: &regex::Captures| {
+            // A link that is made is made from the text as written. A
+            // link that is not made leaves its text as it stands in the
+            // line (`shown`).
+            let target_shown = caps[1].trim();
+            let target_name = mask.restore(target_shown);
+            let target_name = target_name.as_str();
+            let heading_shown = caps.get(2).map(|m| m.as_str().trim());
+            let heading_raw = heading_shown.map(|heading| mask.restore(heading));
+            let heading_raw = heading_raw.as_deref();
+            let alias_shown = caps.get(3).map(|m| m.as_str().trim());
+            let alias = alias_shown.map(|alias| mask.restore(alias));
+            let alias = alias.as_deref();
 
-                if target_name.is_empty() {
-                    // `[[#Heading]]`: a place in this note. `[[]]` and
-                    // `[[|alias]]` name nothing and stay as written.
-                    let (Some(heading_raw), Some(heading_shown)) = (heading_raw, heading_shown)
-                    else {
-                        return caps[0].to_string();
-                    };
-                    return own_link(index, own, heading_raw, alias)
-                        .unwrap_or_else(|| alias_shown.unwrap_or(heading_shown).to_string());
-                }
-
-                let Some(target_idx) = index.resolve_name(target_name) else {
-                    return alias_shown.unwrap_or(target_shown).to_string();
+            if target_name.is_empty() {
+                // `[[#Heading]]`: a place in this note. `[[]]` and
+                // `[[|alias]]` name nothing and stay as written.
+                let (Some(heading_raw), Some(heading_shown)) = (heading_raw, heading_shown) else {
+                    return caps[0].to_string();
                 };
-                match kind_of(target_idx) {
-                    EntryKind::SitePage => alias_shown.unwrap_or(target_shown).to_string(),
-                    EntryKind::RetiredHomepage => {
-                        format!(
-                            r#"<a href="/">{}</a>"#,
-                            html_escape(alias.unwrap_or(target_name))
-                        )
-                    }
-                    EntryKind::Post => {
-                        post_link(index, target_idx, target_name, heading_raw, alias)
-                    }
+                return own_link(index, own, heading_raw, alias)
+                    .unwrap_or_else(|| alias_shown.unwrap_or(heading_shown).to_string());
+            }
+
+            let Some(target_idx) = index.resolve_name(target_name) else {
+                return alias_shown.unwrap_or(target_shown).to_string();
+            };
+            match kind_of(target_idx) {
+                EntryKind::SitePage => alias_shown.unwrap_or(target_shown).to_string(),
+                EntryKind::RetiredHomepage => {
+                    format!(
+                        r#"<a href="/">{}</a>"#,
+                        html_escape(alias.unwrap_or(target_name))
+                    )
                 }
-            })
-            .to_string()
+                EntryKind::Post => post_link(index, target_idx, target_name, heading_raw, alias),
+            }
+        })
     })
 }
 

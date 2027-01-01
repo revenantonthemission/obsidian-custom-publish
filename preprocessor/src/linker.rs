@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use crate::links::{Local, inline_links, local};
-use crate::syntax::{WIKILINK_RE, frontmatter_range};
+use crate::syntax::{WIKILINK_RE, frontmatter_range, wikilinks};
 use crate::transform::masked_body;
 use crate::types::{GraphEdge, GraphJson, GraphNode, Link, LinkGraph, VaultIndex};
 
@@ -40,11 +40,8 @@ pub fn resolve_links(index: &VaultIndex) -> LinkGraph {
         let targets = wikilink_re
             .captures_iter(frontmatter)
             .map(|cap| cap[1].trim().to_string())
-            .chain(
-                wikilink_re
-                    .captures_iter(&body)
-                    .map(|cap| mask.restore(cap[1].trim())),
-            )
+            // In the body a backslash turns a link into text (`\[[Note]]`).
+            .chain(wikilinks(&body).map(|cap| mask.restore(cap[1].trim())))
             .chain(markdown_links);
         for target_name in targets {
             // Resolve the name as written to a post.
