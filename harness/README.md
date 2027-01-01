@@ -89,3 +89,4 @@ AI 도구와 틀이 만나는 곳은 둘뿐입니다.
 | [rules/](rules/) | 영역별 규칙: 보안, 보호 경로, 전처리기, 사이트, 테스트 |
 | [loops/change.md](loops/change.md) | 변경 하나를 이슈에서 병합까지 가져가는 절차 |
 | [adapters/README.md](adapters/README.md) | AI 도구가 `AGENTS.md`를 읽게 하는 법, 붙었는지 확인하는 법 |
+
