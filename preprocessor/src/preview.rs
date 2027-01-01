@@ -3,7 +3,7 @@ use std::sync::LazyLock;
 
 use crate::syntax::{
     BLOCK_REF_STRIP_RE, EMBED_OR_WIKILINK_RE, HTML_TAG_RE, INLINE_MARKDOWN_RE, MARKDOWN_LINK_RE,
-    MULTI_SPACE_RE,
+    MULTI_SPACE_RE, is_text_by_a_backslash,
 };
 use crate::transform::{strip_frontmatter, strip_marker_prefixes};
 use crate::types::VaultIndex;
@@ -54,8 +54,12 @@ fn strip_markdown_for_preview(content: &str) -> String {
         .collect();
     let joined = lines.join(" ");
 
-    // Strip wikilinks: [[target|display]] -> display, [[target]] -> target
+    // Strip wikilinks: [[target|display]] -> display, [[target]] -> target.
+    // A link that a backslash turned into text (`\[[Note]]`) stays as written.
     let text = EMBED_OR_WIKILINK_RE.replace_all(&joined, |caps: &regex::Captures| {
+        if is_text_by_a_backslash(&joined, caps) {
+            return caps[0].to_string();
+        }
         caps.get(2)
             .or_else(|| caps.get(1))
             .map(|m| m.as_str().to_string())

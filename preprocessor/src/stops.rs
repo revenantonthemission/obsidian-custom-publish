@@ -76,7 +76,7 @@ use pulldown_cmark::{CodeBlockKind, Event, Parser, Tag};
 
 use crate::code::{fence_tabs_as_spaces, parser_options};
 use crate::links::{Local, inline_links, local};
-use crate::syntax::{IMAGE_EMBED_RE, WIKILINK_RE};
+use crate::syntax::{IMAGE_EMBED_RE, wikilinks};
 use crate::transform::{lines_outside_fences, masked_body, note_embeds, visible_body};
 use crate::types::VaultIndex;
 
@@ -292,7 +292,8 @@ pub fn read(index: &VaultIndex, raw: &str) -> Text {
         }
         rest.push_str(&line[at..]);
 
-        for caps in WIKILINK_RE.captures_iter(&rest) {
+        // A link that a backslash turned into text names no note.
+        for caps in wikilinks(&rest) {
             let name = mask.restore(caps[1].trim());
             // No name: a place in the note itself, or no link at all.
             if name.is_empty() || File::of(&name).is_some() {

@@ -378,6 +378,19 @@ export const rows = Object.freeze([
     text: [/a < b && c/],
     noText: [/&lt;|&amp;/],
   },
+  {
+    id: 'c15',
+    family: '강조',
+    name: '형광 안의 링크',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /<mark><a href="\/posts\/target-note\/?">Target Note<\/a> 를 보세요<\/mark>/,
+      /<mark><a href="\/posts\/target-note\/?">글<\/a> 도<\/mark>/,
+    ],
+    noText: [/<a href/],
+  },
 
   // ── 링크
   {
@@ -738,8 +751,7 @@ export const rows = Object.freeze([
     family: '링크',
     name: '표시 이름 안의 코드에 든 <',
     kind: 'core',
-    status: 'gap',
-    today: '표시 이름 안의 코드에 든 `<`가 `&lt;`로 보입니다.',
+    status: 'same',
     html: [/<a href="\/posts\/target-note\/?">/],
     text: [/a < b/],
     noText: [/&lt;/],
@@ -761,10 +773,8 @@ export const rows = Object.freeze([
     family: '링크',
     name: '백슬래시로 막은 \\[[노트]] 는 글자',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['known'],
-    today:
-      '링크로 읽습니다. 링크의 태그가 글자로 보이고, 이름이 가리키는 노트가 없으면 발행이 멈춥니다.',
     text: [/\[\[Target Note\]\]/],
     noText: [/<a href/],
     noHtml: [/<a href="\/posts\/target-note/],
@@ -2319,9 +2329,8 @@ export const rows = Object.freeze([
     family: '수식',
     name: '표시 이름 [[노트|이름]] 안의 $ 는 글자',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['report'],
-    today: '표시 이름 안의 `$…$`가 수식으로 조판됩니다.',
     text: [/넓이 \$\\pi r\^2\$ 를 보세요/],
     noHtml: [/class="katex"/],
   },

@@ -20,6 +20,65 @@ pub static WIKILINK_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\[\[([^\]#|]*?)(?:#([^\]|]+?))?(?:\\?\|([^\]]+?))?\]\]").unwrap()
 });
 
+/// The wikilinks of `text`, a note body or a line of one, in order: every
+/// match of `WIKILINK_RE` that a backslash does not turn into text.
+///
+/// `\[[Note]]` is no link. The backslash makes the bracket behind it a
+/// character, as it does for every piece of Markdown punctuation, and a link
+/// needs two brackets to open. Two backslashes are a backslash, so the link
+/// behind `\\[[Note]]` is a link. Where a bracket is a character, the search
+/// goes on right behind it: `\[[[Note]]` is a bracket and a link.
+///
+/// Every reader of wikilinks in a body goes through here (the transform, the
+/// link graph, the check for links to notes that are not there), so all of
+/// them agree on what is a link.
+pub fn wikilinks(text: &str) -> impl Iterator<Item = regex::Captures<'_>> {
+    let mut from = 0;
+    std::iter::from_fn(move || {
+        loop {
+            let caps = WIKILINK_RE.captures_at(text, from)?;
+            let whole = caps.get(0)?;
+            if is_escaped(text, whole.start()) {
+                // `[` is one byte, so the next place is between characters.
+                from = whole.start() + 1;
+                continue;
+            }
+            from = whole.end();
+            return Some(caps);
+        }
+    })
+}
+
+/// `text` with each of its wikilinks (`wikilinks`) replaced by what
+/// `written` makes of it. Everything else stays, a link that a backslash
+/// turned into text included.
+pub fn replace_wikilinks(
+    text: &str,
+    mut written: impl FnMut(&regex::Captures<'_>) -> String,
+) -> String {
+    let mut replaced = String::with_capacity(text.len());
+    let mut copied = 0;
+    for caps in wikilinks(text) {
+        let Some(whole) = caps.get(0) else { continue };
+        replaced.push_str(&text[copied..whole.start()]);
+        replaced.push_str(&written(&caps));
+        copied = whole.end();
+    }
+    replaced.push_str(&text[copied..]);
+    replaced
+}
+
+/// Whether an odd number of backslashes stands right before `at`: the last
+/// of them makes the character at `at` a character and nothing else.
+pub fn is_escaped(text: &str, at: usize) -> bool {
+    let backslashes = text.as_bytes()[..at]
+        .iter()
+        .rev()
+        .take_while(|byte| **byte == b'\\')
+        .count();
+    backslashes % 2 == 1
+}
+
 /// Matches `^block-id` annotations at end of lines.
 /// Group 1: the block ID (alphanumeric + hyphens).
 pub static BLOCK_ID_RE: LazyLock<Regex> =
@@ -84,6 +143,15 @@ pub static HTML_TAG_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^>]+>"
 pub static EMBED_OR_WIKILINK_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"!?\[\[([^\]|]+)(?:\|([^\]]+))?\]\]").unwrap());
 
+/// Whether `found`, a match of `EMBED_OR_WIKILINK_RE` in `text`, is a link
+/// that a backslash turned into text: `\[[Note]]` (`wikilinks`). An embed is
+/// never one: `\![[Note]]` has its backslash before the `!`.
+pub fn is_text_by_a_backslash(text: &str, found: &regex::Captures<'_>) -> bool {
+    found
+        .get(0)
+        .is_some_and(|whole| whole.as_str().starts_with('[') && is_escaped(text, whole.start()))
+}
+
 /// Matches `^block-id` annotations at end of lines (for stripping, no capture).
 pub static BLOCK_REF_STRIP_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\s*\^[\w-]+\s*$").unwrap());
@@ -113,7 +181,52 @@ pub fn frontmatter_range(content: &str) -> Option<std::ops::Range<usize>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, WIKILINK_RE};
+    use super::{
+        IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, WIKILINK_RE, replace_wikilinks, wikilinks,
+    };
+
+    /// The targets of the wikilinks of `text` (`wikilinks`).
+    fn targets(text: &str) -> Vec<String> {
+        wikilinks(text).map(|caps| caps[1].to_string()).collect()
+    }
+
+    #[test]
+    fn a_backslash_turns_a_wikilink_into_text() {
+        assert_eq!(targets(r"앞 \[[Note]] 뒤"), Vec::<String>::new());
+        assert_eq!(targets(r"\[[A]] 와 [[B]]"), ["B"]);
+        assert_eq!(targets(r"[[A]] 와 \[[B|이름]] 와 [[C#제목]]"), ["A", "C"]);
+    }
+
+    #[test]
+    fn two_backslashes_are_a_backslash_and_the_link_is_a_link() {
+        assert_eq!(targets(r"\\[[Note]]"), ["Note"]);
+        assert_eq!(targets(r"\\\[[Note]]"), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_backslash_before_a_letter_turns_nothing_into_text() {
+        assert_eq!(targets(r"C:\dir [[Note]]"), ["Note"]);
+        // Only the backslash right before the brackets counts.
+        assert_eq!(targets(r"\ [[Note]]"), ["Note"]);
+    }
+
+    #[test]
+    fn behind_a_bracket_that_is_a_character_the_search_goes_on() {
+        // `\[` is a bracket, and `[[Note]]` behind it is a link.
+        assert_eq!(targets(r"\[[[Note]]"), ["Note"]);
+    }
+
+    #[test]
+    fn replacing_leaves_the_link_that_is_text_as_written() {
+        let replaced = replace_wikilinks(r"\[[A]] 와 [[B]] 와 \[[C]]", |caps| {
+            format!("<{}>", &caps[1])
+        });
+        assert_eq!(replaced, r"\[[A]] 와 <B> 와 \[[C]]");
+        assert_eq!(
+            replace_wikilinks("링크 없음", |_| String::new()),
+            "링크 없음"
+        );
+    }
 
     /// `(target, fragment, alias)` of the first wikilink in `input`.
     fn wikilink(input: &str) -> Option<(&str, Option<&str>, Option<&str>)> {
