@@ -354,8 +354,9 @@ export const rows = Object.freeze([
     family: '강조',
     name: '역슬래시로 형광 끄기',
     kind: 'core',
-    status: 'gap',
-    today: '`<mark>` 태그가 글자로 보입니다.',
+    status: 'same',
+    // The help's list of characters to escape has no `=`.
+    restsOn: ['known'],
     html: [/==형광 아님==/],
     noHtml: [/<mark/],
   },
