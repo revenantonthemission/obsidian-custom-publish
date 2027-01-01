@@ -6,8 +6,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::catalog::{PublicationScope, parse_scope};
 use crate::code::CodeMask;
 use crate::comments::{Notice, hidden_rest_warning, strip};
+use crate::gaps::{Census, Found};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
 use crate::walker::{draft_notes, skipped_link_warning, walk_markdown};
@@ -226,6 +228,11 @@ pub struct ScanOutcome {
     /// plugin that the note holds (`plugins`). In the order the notes were
     /// read; the caller prints them with the ones above.
     pub plugin_syntax_warnings: Vec<String>,
+    /// In how many notes, and in how many places, each notation stands that
+    /// the site draws differently from Obsidian (`gaps`). Counted over what
+    /// is published: the posts and the site pages, not the retired homepage
+    /// note.
+    pub syntax_gaps: Census,
     /// Notes found under PAGES after the skip rules (0 = the folder is empty).
     pub page_count: usize,
 }
@@ -286,6 +293,10 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .flat_map(|n| n.plugin_syntax.iter().cloned())
         .collect();
+    let mut syntax_gaps = Census::default();
+    for note in notes_read.iter().filter(|n| !is_retired(&n.post)) {
+        syntax_gaps.add(&note.gaps);
+    }
     let mut index = build_index(notes_read);
     index.drafts = drafts;
     Ok(ScanOutcome {
@@ -293,8 +304,20 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         skipped_links,
         hidden_rest_warnings,
         plugin_syntax_warnings,
+        syntax_gaps,
         page_count,
     })
+}
+
+/// The retired homepage note: a note of the posts folder that says so in
+/// its frontmatter. It is read and never written (`catalog`), so it is no
+/// part of a count of what is published.
+fn is_retired(note: &PostMeta) -> bool {
+    note.source == NoteSource::Notes
+        && matches!(
+            parse_scope(&note.visibility),
+            Ok(PublicationScope::Homepage)
+        )
 }
 
 /// The folder a note is read from: its source tag and canonical root.
@@ -338,6 +361,8 @@ fn read_note(
         .iter()
         .map(|found| crate::plugins::warning(path, found))
         .collect();
+    // Counted in what is published, like the notations above.
+    let gaps = crate::gaps::find(body);
 
     // The walker yields canonical paths, so they match git's canonical keys.
     let updated = git_dates.get(path).cloned();
@@ -372,6 +397,7 @@ fn read_note(
         blocks,
         hidden_rest,
         plugin_syntax,
+        gaps,
     })
 }
 
@@ -403,6 +429,8 @@ struct ScannedNote {
     hidden_rest: Option<String>,
     /// One warning line for each plugin notation the note holds.
     plugin_syntax: Vec<String>,
+    /// The notations the note holds that the site draws differently.
+    gaps: Vec<Found>,
 }
 
 /// Sort notes into the fixed scan order (slug, source, path) and build the

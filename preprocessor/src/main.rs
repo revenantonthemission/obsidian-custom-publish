@@ -6,6 +6,7 @@ use obsidian_press::boundary::{
     resolve_run_folders,
 };
 use obsidian_press::catalog::{PublicationCatalog, report_diagnostics};
+use obsidian_press::gaps::Census;
 use obsidian_press::output::{write_output, write_run_report};
 use obsidian_press::scanner::{scan_sources, stamp_published_dates};
 use obsidian_press::warnings::{self, Kind};
@@ -29,7 +30,7 @@ struct Cli {
 
 /// RunCoordinator (U1 security-design §6, L5): guard → notice → scan →
 /// catalog → stamp → rescan if anything was stamped → catalog → write →
-/// diagram check → run report → summary.
+/// diagram check → run report → syntax counts → summary.
 /// No vault write or output deletion happens before the guard and the first
 /// full catalog pass succeed (BR4.1; NFR5.5).
 fn main() -> anyhow::Result<()> {
@@ -116,9 +117,16 @@ fn main() -> anyhow::Result<()> {
 
     // What the run warned about, by kind, for the publish record to carry
     // (`warnings`). Written last: every warning has been given by now.
-    if let Err(e) = write_run_report(&folders.output, &warnings::counts()) {
+    if let Err(e) = write_run_report(&folders.output, &warnings::counts(), &scanned.syntax_gaps) {
         eprintln!("{e:#}");
         std::process::exit(1);
+    }
+
+    // How much the notes use the syntax the site draws differently from
+    // Obsidian (`gaps`): numbers for ordering work, no warning and no note
+    // name. The same numbers are in the run report.
+    for line in scanned.syntax_gaps.lines() {
+        println!("{line}");
     }
 
     // The summary is the last stdout line, printed only on success, after the
@@ -134,6 +142,8 @@ struct Scanned {
     hidden_rest: Vec<String>,
     /// One warning line for each note and plugin notation.
     plugin_syntax: Vec<String>,
+    /// The count of the notations the site draws differently.
+    syntax_gaps: Census,
 }
 
 /// Scan both folders and build the catalog. Every catalog finding is reported
@@ -168,11 +178,13 @@ fn scan_and_check(
 
     let hidden_rest = scan.hidden_rest_warnings;
     let plugin_syntax = scan.plugin_syntax_warnings;
+    let syntax_gaps = scan.syntax_gaps;
     match PublicationCatalog::build(scan.index) {
         Ok(catalog) => Ok(Scanned {
             catalog,
             hidden_rest,
             plugin_syntax,
+            syntax_gaps,
         }),
         Err(diags) => {
             report_diagnostics(&diags);
