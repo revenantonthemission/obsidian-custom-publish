@@ -31,6 +31,13 @@
 // Moving a row from 'same' to 'gap', deleting a row or loosening its checks
 // weakens the check: say so in the pull request's title (AGENTS.md, "테스트").
 //
+// Which gap is worth closing first depends on what the notes really use. So
+// the build counts, in the notes it publishes, how often the notation of each
+// gap row stands (preprocessor/src/gaps.rs; the numbers are printed and
+// written to the run report, without any note name). The judge holds that
+// list and this one together: a row counted there is a gap here, and a gap
+// here is counted there or named in UNCOUNTED_GAPS below with the reason.
+//
 // The checks state what Obsidian's help documents, not what the site happens
 // to do. `kind` says what sort of expectation a row holds:
 //
@@ -75,6 +82,15 @@ export const GROUNDS = Object.freeze({
   report: '사용자 보고',
   known: '출처 없이 아는 동작',
   own: '이 저장소의 판단',
+});
+
+/**
+ * Gap rows whose notation the build does not count in the notes
+ * (preprocessor/src/gaps.rs), and why not. Every other gap row is counted.
+ */
+export const UNCOUNTED_GAPS = Object.freeze({
+  e45: '빌드가 이미 경고로 알립니다(링크로 남긴 임베드, 경고 종류 `embed`).',
+  n29: '그림 설명 안의 금액은 모양만으로 수식과 구분되지 않습니다.',
 });
 
 /** Notes the rows link to or embed. They are not rows themselves. */
