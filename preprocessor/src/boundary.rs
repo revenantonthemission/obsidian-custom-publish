@@ -8,9 +8,9 @@
 //! error. Two paths overlap when they are equal or one is a component-wise
 //! prefix of the other, compared after Unicode lowercasing because APFS is
 //! case-insensitive. Existing components are compared by the canonical
-//! on-disk names APFS returns; NFC normalisation is not applied, because the
-//! tech-stack decision adds no dependency (code-generation plan, deviation
-//! from security-design §2).
+//! on-disk names APFS returns, so no NFC normalisation is applied to them here
+//! (deviation from security-design §2). Note titles and text are composed to
+//! NFC later, when the scanner reads each note.
 
 use std::ffi::OsString;
 use std::fmt;

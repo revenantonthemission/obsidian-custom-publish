@@ -1,3 +1,7 @@
+mod common;
+
+use common::{hash_tree, put};
+use obsidian_press::linker::resolve_links;
 use obsidian_press::scanner::{scan_sources, scan_vault};
 use obsidian_press::types::NoteSource;
 use std::path::Path;
@@ -123,4 +127,63 @@ fn scan_sources_sorts_by_slug_then_source_then_path() {
             ("zed".into(), NoteSource::Notes, "Zed.md".into()),
         ]
     );
+}
+
+// ------------------------------------------------ decomposed (NFD) names
+
+/// "연결 대상" with its syllables decomposed into jamo, the form a file name
+/// can take after an iCloud restore. Escaped so no editor recomposes it.
+const NFD_TITLE: &str =
+    "\u{110B}\u{1167}\u{11AB}\u{1100}\u{1167}\u{11AF} \u{1103}\u{1162}\u{1109}\u{1161}\u{11BC}";
+const NFC_TITLE: &str = "\u{C5F0}\u{ACB0} \u{B300}\u{C0C1}";
+const NFC_SLUG: &str = "\u{C5F0}\u{ACB0}-\u{B300}\u{C0C1}";
+
+#[test]
+fn nfd_file_names_become_nfc_titles_and_slugs() {
+    let vault = tempfile::tempdir().unwrap();
+    put(vault.path(), &format!("{NFD_TITLE}.md"), "body\n");
+
+    let index = scan_vault(vault.path()).unwrap();
+
+    assert_eq!(index.posts[0].title, NFC_TITLE);
+    assert_eq!(index.posts[0].slug, NFC_SLUG);
+}
+
+#[test]
+fn links_resolve_whichever_side_is_decomposed() {
+    let vault = tempfile::tempdir().unwrap();
+    put(vault.path(), &format!("{NFD_TITLE}.md"), "body\n");
+    put(vault.path(), "nfc.md", &format!("[[{NFC_TITLE}]]\n"));
+    put(vault.path(), "nfd.md", &format!("[[{NFD_TITLE}]]\n"));
+    put(
+        vault.path(),
+        "child.md",
+        &format!("---\nhub_parent: {NFD_TITLE}\n---\nbody\n"),
+    );
+
+    let index = scan_vault(vault.path()).unwrap();
+    let graph = resolve_links(&index);
+
+    for slug in ["nfc", "nfd"] {
+        let links = &graph.forward_links[index.slug_map[slug]];
+        assert_eq!(links.len(), 1, "{slug} should link to the target");
+        assert_eq!(links[0].target_slug, NFC_SLUG);
+    }
+    let child = &index.posts[index.slug_map["child"]];
+    assert_eq!(child.hub_parent.as_deref(), Some(NFC_TITLE));
+}
+
+#[test]
+fn composing_names_never_touches_the_vault() {
+    let vault = tempfile::tempdir().unwrap();
+    put(
+        vault.path(),
+        &format!("{NFD_TITLE}.md"),
+        &format!("[[{NFD_TITLE}]]\n"),
+    );
+    let before = hash_tree(vault.path());
+
+    scan_vault(vault.path()).unwrap();
+
+    assert_eq!(hash_tree(vault.path()), before);
 }

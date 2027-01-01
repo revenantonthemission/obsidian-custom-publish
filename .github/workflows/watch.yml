@@ -1,0 +1,89 @@
+name: watch
+
+# Looks at the published site from outside every six hours: is it up, and is
+# the build it serves recent? What each verdict means and what to do about it:
+# docs/ops/monitoring.md
+#
+# - GitHub starts scheduled runs only from the copy of this file on the default
+#   branch, so the watcher works once this file is on `main`.
+# - Looking needs no credentials. The single secret, the heartbeat address,
+#   belongs to the `watch` environment. Pull request runs do not use that
+#   environment: they only run the watcher once and report.
+# - GitHub switches scheduled workflows off after 60 days without repository
+#   activity. The heartbeat notices the silence (docs/ops/monitoring.md).
+
+on:
+  schedule:
+    # Minute 17, because GitHub delays or drops runs scheduled on the hour.
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+  pull_request:
+    branches: [develop, main]
+    paths:
+      - 'ops/watch/**'
+      - '.github/workflows/watch.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: watch-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WATCH_ORIGIN: https://rvnnt.dev
+  # One day between publishes plus two hours of slack.
+  WATCH_MAX_AGE_HOURS: '26'
+  # Leave empty while production is built from `develop`. Set to `main` when
+  # the production build target is switched (docs/ai/STATE.md, stage 0 gate 5).
+  WATCH_EXPECT_REF: ''
+
+jobs:
+  # A pull request that changes the watcher: run it once against the real site
+  # and report, without judging. Shows it still works from a GitHub runner.
+  dry-run:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at the published site (report only)
+        run: |
+          node --version
+          node ops/watch/check-published-build.mjs \
+            --origin "$WATCH_ORIGIN" --max-age-hours "$WATCH_MAX_AGE_HOURS" --report-only
+
+  watch:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    # `deployment: false`: use the environment's secret without adding a
+    # deployment record to the repository on every run.
+    environment:
+      name: watch
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look at the published site
+        id: look
+        run: |
+          node --version
+          args=(--origin "$WATCH_ORIGIN" --max-age-hours "$WATCH_MAX_AGE_HOURS")
+          if [ -n "$WATCH_EXPECT_REF" ]; then
+            args+=(--expect-ref "$WATCH_EXPECT_REF")
+          fi
+          node ops/watch/check-published-build.mjs "${args[@]}"
+      # Runs whatever the verdict was: "ok" resets the heartbeat, "fail" raises
+      # its alarm at once, and no run at all raises it after the grace period.
+      - name: Report to the heartbeat
+        if: always()
+        env:
+          HEARTBEAT_URL: ${{ secrets.WATCH_HEARTBEAT_URL }}
+          LOOK_OUTCOME: ${{ steps.look.outcome }}
+        run: |
+          if [ "$LOOK_OUTCOME" = success ]; then state=ok; else state=fail; fi
+          bash ops/watch/ping-heartbeat.sh "$state"

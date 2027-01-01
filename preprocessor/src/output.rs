@@ -1,5 +1,6 @@
 use anyhow::{Context, Result, anyhow};
 use serde::Serialize;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +12,7 @@ use crate::related::compute_related;
 use crate::search::build_search_index;
 use crate::transform::{AssetTarget, PAGE_ASSET_URL, POST_ASSET_URL, transform_note};
 use crate::types::{LinkGraph, PostMeta, VaultIndex};
+use crate::warnings::{self, Kind};
 
 /// Per-post metadata written to `meta/{slug}.json`.
 #[derive(Debug, Serialize)]
@@ -65,13 +67,54 @@ impl WriteSummary {
 /// Managed folders under OUTPUT. `homepage/` is legacy: no longer written,
 /// still cleaned so a tree from an older run converges (BR5.1; NFR5.14).
 const MANAGED_DIRS: [&str; 5] = ["posts", "meta", "assets", "pages", "homepage"];
-const MANAGED_FILES: [&str; 5] = [
+const MANAGED_FILES: [&str; 6] = [
     "graph.json",
     "search-index.json",
     "previews.json",
     "nav-tree.json",
     "manifest.json",
+    RUN_REPORT_FILE,
 ];
+
+/// The file under OUTPUT that says how the run went (`write_run_report`).
+/// It is removed with the other managed files when a write starts and is
+/// written last, so a report that is there describes the output it lies in.
+pub const RUN_REPORT_FILE: &str = "run-report.json";
+
+/// The run report: what a run has to say beyond its output.
+///
+/// The site never reads it and it is not published. The publish path reads
+/// it after the deploy and copies the counts into the publish record
+/// (`site/scripts/post-deploy-check.mjs`), which leaves the machine: so the
+/// report holds numbers and the fixed names of warning kinds, and no note
+/// name, path or text.
+#[derive(Debug, Serialize)]
+struct RunReport<'a> {
+    /// Format number. It goes up when a field changes its meaning.
+    schema: u32,
+    /// How many warnings of each kind the run gave, by the name of the kind
+    /// (`warnings::Kind::name`). Every kind is listed, also with 0.
+    warnings: &'a BTreeMap<&'static str, usize>,
+}
+
+/// The run report as it is written to `run-report.json`.
+pub fn run_report_json(warnings: &BTreeMap<&'static str, usize>) -> serde_json::Result<String> {
+    serde_json::to_string_pretty(&RunReport {
+        schema: 1,
+        warnings,
+    })
+}
+
+/// Write the run report into OUTPUT. `main` calls this last, after the
+/// output is written and the diagram check passed. A run that fails once it
+/// began to write leaves no report; one that stops before that leaves the
+/// earlier output and its report as they were. A report that cannot be
+/// written fails the run like any other output file (PUB007).
+pub fn write_run_report(output_dir: &Path, warnings: &BTreeMap<&'static str, usize>) -> Result<()> {
+    let path = output_dir.join(RUN_REPORT_FILE);
+    let json = run_report_json(warnings).map_err(|e| pub007(&path, e))?;
+    fs::write(&path, json).map_err(|e| pub007(&path, e))
+}
 
 /// Write failure as a PUB007 diagnostic-shaped error (NFR-U2-005). The caller
 /// prints the message verbatim to stderr and exits 1.
@@ -189,7 +232,13 @@ fn write_posts(
         fs::write(&md_path, &content).map_err(|e| pub007(&md_path, e))?;
         manifest.push(format!("posts/{}.md", post.slug));
 
-        copy_referenced_images(post, &images, dirs.assets, "assets", "", manifest);
+        // The file of an image lies beside the note that the image is
+        // written in: this post, or a post that it embeds. A file of the
+        // same name beside this post is not the image of an embedded post.
+        let beside = images
+            .iter()
+            .map(|image| (&targets.posts[image.written_in], image.name.as_str()));
+        copy_referenced_images(beside, dirs.assets, "assets", "", manifest);
 
         const WORDS_PER_MINUTE: usize = 200;
         let word_count = count_words(&content);
@@ -263,15 +312,11 @@ fn write_site_pages(
         // BR5.2 (review R-02): a post embedded in a page keeps its images
         // under NOTES, which this lookup never reads, so they are unsupported
         // on pages; the warning names the page so the broken image is found.
+        // Every image of the page is looked up beside the page, whichever
+        // note it is written in.
         let origin = format!(" (site page {})", page.file_path.display());
-        copy_referenced_images(
-            page,
-            &images,
-            &page_assets_dir,
-            "assets/pages",
-            &origin,
-            manifest,
-        );
+        let beside = images.iter().map(|image| (page, image.name.as_str()));
+        copy_referenced_images(beside, &page_assets_dir, "assets/pages", &origin, manifest);
 
         let meta = SitePageMeta {
             slug: page.slug.clone(),
@@ -286,34 +331,50 @@ fn write_site_pages(
 }
 
 /// Copy referenced images found by the bounded lookup into `dest_dir`,
-/// listing each as `<manifest_prefix>/<name>`. `images` already holds final
-/// file-name components only, so the destination never leaves `dest_dir`.
-/// `origin` is appended to the not-found warning (empty for posts, the page
-/// path for site pages).
-fn copy_referenced_images(
-    note: &PostMeta,
-    images: &[String],
+/// listing each as `<manifest_prefix>/<name>`. Each of `images` is the note
+/// that the file is looked up beside and the name of the file. The names
+/// are final file-name components only, so the destination never leaves
+/// `dest_dir`. `origin` is appended to the not-found warning (empty for
+/// posts, the page path for site pages).
+fn copy_referenced_images<'a>(
+    images: impl IntoIterator<Item = (&'a PostMeta, &'a str)>,
     dest_dir: &Path,
     manifest_prefix: &str,
     origin: &str,
     manifest: &mut Vec<String>,
 ) {
-    for image_filename in images {
+    // One name can be written in two notes. The file is missing when it lies
+    // beside neither.
+    let mut missing: Vec<&str> = Vec::new();
+    for (note, image_filename) in images {
         let dest = dest_dir.join(image_filename);
         if dest.exists() {
             continue;
         }
         let Some(src) = find_attachment(note, image_filename) else {
-            eprintln!("warning: attachment not found: {image_filename}{origin}");
+            if !missing.contains(&image_filename) {
+                missing.push(image_filename);
+            }
             continue;
         };
         match fs::copy(&src, &dest) {
             Ok(_) => manifest.push(format!("{manifest_prefix}/{image_filename}")),
-            Err(e) => eprintln!(
-                "warning: failed to copy image {} -> {}: {e}",
-                src.display(),
-                dest.display()
+            Err(e) => warnings::warn(
+                Kind::Attachment,
+                format_args!(
+                    "warning: failed to copy image {} -> {}: {e}",
+                    src.display(),
+                    dest.display()
+                ),
             ),
+        }
+    }
+    for image_filename in missing {
+        if !dest_dir.join(image_filename).exists() {
+            warnings::warn(
+                Kind::Attachment,
+                format_args!("warning: attachment not found: {image_filename}{origin}"),
+            );
         }
     }
 }

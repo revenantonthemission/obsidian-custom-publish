@@ -22,13 +22,17 @@ fn test_alias_links_use_alias_text() {
     assert!(result.contains(r#"<a href="/posts/simple-post">alias link</a>"#));
 }
 
+/// A callout is published as the quote the note has. The site's renderer
+/// makes the callout out of it (site/src/lib/callouts.ts), so the Markdown
+/// parser there decides what belongs to it.
 #[test]
-fn test_callouts_converted_to_divs() {
+fn test_callouts_stay_quotes_for_the_site() {
     let index = fixture_setup();
     let post_idx = index.slug_map["post-with-callouts"];
     let result = transform_content(&index, post_idx);
-    assert!(result.contains(r#"<div class="callout callout-note">"#));
-    assert!(result.contains(r#"<div class="callout callout-warning">"#));
+    assert!(result.contains("> [!note] Important Note\n> This is a note callout.\n"));
+    assert!(result.contains("> [!warning]\n> This is a warning without a title.\n"));
+    assert!(!result.contains("class=\"callout"), "{result}");
 }
 
 #[test]
@@ -59,15 +63,25 @@ fn test_footnotes_preserved() {
     assert!(result.contains("[^tlb-flush]"));
 }
 
+/// The transform writes a link to a note that is not there as its words. A
+/// publishing run does not get this far with such a link: the catalog stops
+/// it (PUB010), so the fixture vault holds none. The transform keeps the
+/// rule for text that it reads without the catalog.
 #[test]
 fn test_unresolved_wikilinks_become_plain_text() {
-    let index = fixture_setup();
-    let post_idx = index.slug_map["post-with-links"];
-    let result = transform_content(&index, post_idx);
-    // Should not contain [[Nonexistent Page]] as a wikilink
-    assert!(!result.contains("[[Nonexistent Page]]"));
-    // Should contain the text without brackets
-    assert!(result.contains("Nonexistent Page"));
+    let vault = tempfile::TempDir::new().unwrap();
+    std::fs::write(
+        vault.path().join("Note.md"),
+        "---\npublished: 2025-02-10\n---\nIt also has a [[Nonexistent Page]] link.\n",
+    )
+    .unwrap();
+    let index = scan_vault(vault.path()).unwrap();
+    let result = transform_content(&index, index.slug_map["note"]);
+    assert!(!result.contains("[["), "{result}");
+    assert!(
+        result.contains("It also has a Nonexistent Page link."),
+        "{result}"
+    );
 }
 
 #[test]

@@ -1,4 +1,11 @@
 target/
+# A cargo home kept inside the working copy holds the unpacked source of every
+# dependency. The nightly job keeps one here (CARGO_HOME in Jenkinsfile). It is
+# a build cache, not project source: checks that ask git which files belong to
+# the repository (ops/verify/check-harness.mjs) must not read a dependency's
+# own files as ours. A cargo config for this project goes in
+# preprocessor/.cargo/, not here.
+/.cargo/
 /content/
 node_modules/
 dist/
@@ -22,6 +29,11 @@ fixtures/vault/Notes/attachment/*.png
 fixtures/vault/Pages/attachment/*.png
 !fixtures/vault/Pages/attachment/portrait.png
 
+# The app's own settings and trash, written when a fixture folder is opened as
+# a vault to compare a note with what Obsidian shows.
+fixtures/vault/**/.obsidian/
+fixtures/vault/**/.trash/
+
 # Written by Puppeteer's postinstall during `npm ci`, not authored here.
 .puppeteer-config.json
 
@@ -39,19 +51,24 @@ fixtures/vault/Pages/attachment/*.png
 /output/pdf/
 /tmp/pdfs/
 
-# AI harnesses, their workspace records and local configuration are
-# machine-local tooling state, not project source.
+# AI tools' settings, workspace records and personal instruction files are
+# machine-local state, not project source: whatever a rule needs must work
+# with any tool, so it lives in the tracked instructions instead. Those are
+# AGENTS.md, harness/ and the one-line entry files CLAUDE.md and GEMINI.md
+# (harness/adapters/README.md). ops/verify/check-harness.mjs fails the build
+# if a file from this list is ever committed.
 /.aidlc/
 /.claude/
 /.opencode/
 /.codex/
 /.cursor/
+/.gemini/
 /.kiro/
 /aidlc/
 /.mcp.json
 /opencode.json
-/CLAUDE.md
-/AGENTS.md
+AGENTS.override.md
+CLAUDE.local.md
 
 # BEGIN AI-DLC:gitignore
 # AI-DLC: local working files

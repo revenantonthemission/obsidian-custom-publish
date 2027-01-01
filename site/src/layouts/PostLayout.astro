@@ -89,9 +89,10 @@ if (meta.hub_parent) {
           </ul>
         )}
       </header>
-      {/* SECURITY: set:html trusts the vault content. rehype-raw passes through HTML from the
-          preprocessor (callout divs, wikilink anchors). This is safe for a personal vault but
-          must be revisited if the vault ever accepts third-party content. */}
+      {/* SECURITY: set:html inserts the rendered note as it is. The renderer has taken out of
+          it every element, attribute and address that its allowlist does not name
+          (src/lib/html-allowlist.ts): HTML from the preprocessor (link anchors, diagrams)
+          and HTML written in a note pass the same list. */}
       <div class="post-content" set:html={content} />
     </article>
 

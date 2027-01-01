@@ -7,11 +7,16 @@
 //! classified by `visibility` (BR2.2). Every finding of BR2.2–BR2.6 is
 //! collected in one batch, sorted by (path, code, other path) and reported
 //! before anything is stamped or written (BR2.7).
+//!
+//! The same batch holds what stops a run in the text of a note (`stops.rs`):
+//! a link or an embed that names no published note, and a notation that the
+//! site cannot show.
 
 use std::collections::HashMap;
 
+use crate::stops::Stop;
 use crate::syntax::TRANSCLUSION_RE;
-use crate::transform::{strip_frontmatter, transform_outside_fences};
+use crate::transform::{masked_body, transform_outside_fences};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex};
 
 /// Publication scope of a posts-folder note's `visibility` value.
@@ -65,6 +70,11 @@ pub enum DiagnosticCode {
     Pub008,
     /// Transclusion of a site page.
     Pub009,
+    /// A link or an embed names a note that is not published.
+    Pub010,
+    /// A notation whose result the site cannot show: a search query block,
+    /// a Bases block, an embed of a canvas or of a base.
+    Pub011,
 }
 
 impl DiagnosticCode {
@@ -78,6 +88,8 @@ impl DiagnosticCode {
             DiagnosticCode::Pub007 => "PUB007",
             DiagnosticCode::Pub008 => "PUB008",
             DiagnosticCode::Pub009 => "PUB009",
+            DiagnosticCode::Pub010 => "PUB010",
+            DiagnosticCode::Pub011 => "PUB011",
         }
     }
 }
@@ -136,6 +148,7 @@ pub struct PublicationCatalog {
     link_targets: VaultIndex,
     kinds: Vec<EntryKind>,
     posts_only: VaultIndex,
+    draft_link_warnings: Vec<String>,
 }
 
 impl PublicationCatalog {
@@ -146,6 +159,7 @@ impl PublicationCatalog {
         check_homepage_cardinality(&index, &kinds, &mut diags);
         check_slug_clashes(&index, &kinds, &mut diags);
         check_embeds(&index, &kinds, &mut diags);
+        let draft_link_warnings = check_text(&index, &kinds, &mut diags);
 
         if !diags.is_empty() {
             sort_diagnostics(&mut diags);
@@ -158,7 +172,16 @@ impl PublicationCatalog {
             link_targets: index,
             kinds,
             posts_only,
+            draft_link_warnings,
         })
+    }
+
+    /// One warning line for each note and each way it writes a link to a
+    /// note that waits in `Drafts` (`stops.rs`), in the order of the notes.
+    /// The site shows such a link as its words. The caller prints the lines
+    /// of the scan it publishes from.
+    pub fn draft_link_warnings(&self) -> &[String] {
+        &self.draft_link_warnings
     }
 
     /// Link-rendering view: every entry.
@@ -336,7 +359,16 @@ fn clash_pair(
 
 /// BR2.5–BR2.6: no published body (posts, site pages, and notes that failed
 /// classification) embeds the retired note or a site page. The retired note's
-/// own body is not checked: it is never published. Fenced code is skipped.
+/// own body is not checked: it is never published. An embed written inside
+/// code is text and is skipped. The body is read the way the transform reads
+/// it (`transform::masked_body`), so the check sees every embed that the
+/// transform would bring in from the note itself. What an embedded note
+/// embeds in turn is seen where that note is checked.
+///
+/// The transform reads a part of a note on its own when it brings it into
+/// another note, and such a part can show an embed where the whole note
+/// shows code. So the transform keeps the rule a second time and brings
+/// nothing but posts (`transform::Embeds`).
 fn check_embeds(
     index: &VaultIndex,
     kinds: &[Option<EntryKind>],
@@ -356,25 +388,85 @@ fn check_embeds(
         if *kind == Some(EntryKind::RetiredHomepage) {
             continue;
         }
-        let body = strip_frontmatter(&note.raw_content);
+        let (mask, body) = masked_body(&note.raw_content);
         transform_outside_fences(&body, |line| {
             for caps in TRANSCLUSION_RE.captures_iter(line) {
-                let Some(target) = protected.get(caps[1].trim()) else {
+                let name = mask.restore(caps[1].trim());
+                // The note the transform would bring in for this name
+                // (`VaultIndex::resolve_name`): `![[page.md]]` and
+                // `![[PAGE]]` embed the same note as `![[Page]]`. A name
+                // that is a protected note's own name counts whatever the
+                // name resolves to.
+                let resolved =
+                    index
+                        .resolve_name(&name)
+                        .and_then(|idx| kinds[idx])
+                        .filter(|kind| {
+                            matches!(kind, EntryKind::SitePage | EntryKind::RetiredHomepage)
+                        });
+                let Some(target) = protected.get(name.as_str()).copied().or(resolved) else {
                     continue;
                 };
-                diags.push(embed_diagnostic(note, *target, &caps));
+                let matched = mask.restore(&caps[0]);
+                diags.push(embed_diagnostic(note, target, &caps, &matched));
             }
             line.to_string()
         });
     }
 }
 
+/// What stops a run in the text of a published note (`stops.rs`): a link or
+/// an embed that names no note is PUB010, and a notation that the site
+/// cannot show is PUB011. One finding for each way it is written in the
+/// note, in the order the note has them.
+///
+/// A link to a note that waits in `Drafts` does not stop the run. The
+/// warning lines for those links are returned, in the order of the notes.
+///
+/// Every note is read but the retired homepage note, which is never
+/// published. A name is looked up among all notes of the run, so a link to a
+/// site page or to the retired note is no finding: the transform writes the
+/// one as its words and the other as a link to `/` (BR3.1–BR3.3).
+fn check_text(
+    index: &VaultIndex,
+    kinds: &[Option<EntryKind>],
+    diags: &mut Vec<PublicationDiagnostic>,
+) -> Vec<String> {
+    let mut draft_link_warnings = Vec::new();
+    for (note, kind) in index.posts.iter().zip(kinds) {
+        if *kind == Some(EntryKind::RetiredHomepage) {
+            continue;
+        }
+        let text = crate::stops::read(index, &note.raw_content);
+        draft_link_warnings.extend(
+            text.draft_links
+                .iter()
+                .map(|link| link.warning(&note.file_path)),
+        );
+        for found in text.stops {
+            let code = match found.stop {
+                Stop::MissingLink | Stop::MissingEmbed => DiagnosticCode::Pub010,
+                Stop::QueryBlock | Stop::BaseBlock | Stop::CanvasEmbed | Stop::BaseEmbed => {
+                    DiagnosticCode::Pub011
+                }
+            };
+            diags.push(PublicationDiagnostic {
+                code,
+                path: path_of(note),
+                other_path: None,
+                detail: found.detail(),
+            });
+        }
+    }
+    draft_link_warnings
+}
+
 fn embed_diagnostic(
     note: &PostMeta,
     target: EntryKind,
     caps: &regex::Captures<'_>,
+    matched: &str,
 ) -> PublicationDiagnostic {
-    let matched = &caps[0];
     let form = if caps.get(2).is_some() {
         2
     } else if caps.get(3).is_some() {
@@ -450,5 +542,7 @@ fn filtered_index(index: &VaultIndex, kinds: &[EntryKind], keep: EntryKind) -> V
         name_map,
         heading_map,
         block_map,
+        // A view for discovery asks nothing of drafts.
+        drafts: Vec::new(),
     }
 }

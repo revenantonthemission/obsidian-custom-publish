@@ -1,0 +1,68 @@
+// rvnnt.dev 관측 설정의 본문입니다. 뒤에 checks-jsonl.alloy를 이어 붙여
+// /opt/homebrew/etc/alloy/config.alloy로 씁니다(docs/ops/mac-mini-restore.md).
+//
+// 비밀 값은 여기에 적지 않습니다. 토큰은 ~/.config/alloy/cloud.token(권한 600)에
+// 두고, <...> 자리는 Mac에서 Grafana Cloud의 주소와 사용자 번호로 바꿉니다.
+
+logging {
+	level = "info"
+}
+
+loki.source.file "blog" {
+	targets = [{
+		__path__ = sys.env("HOME") + "/Library/Logs/obsidian-blog-*.log",
+		job      = "obsidian-blog",
+	}]
+	forward_to = [loki.write.default.receiver]
+
+	file_match {
+		enabled     = true
+		sync_period = "10s"
+	}
+}
+
+// Jenkins는 첫 실행 때 초기 관리자 비밀번호를 로그에 적습니다. 그 줄이 밖으로
+// 나가지 않도록 이미 쌓인 내용은 건너뛰고 새로 생기는 줄부터 보냅니다.
+loki.source.file "jenkins" {
+	targets = [{
+		__path__ = "/opt/homebrew/var/log/jenkins/*.log",
+		job      = "jenkins",
+	}]
+	forward_to    = [loki.write.default.receiver]
+	tail_from_end = true
+
+	file_match {
+		enabled     = true
+		sync_period = "10s"
+	}
+}
+
+loki.write "default" {
+	endpoint {
+		url = "<LOKI_URL>"
+
+		basic_auth {
+			username      = "<LOKI_USER>"
+			password_file = sys.env("HOME") + "/.config/alloy/cloud.token"
+		}
+	}
+}
+
+// Alloy 자체 지표(up, post_deploy_check_result)를 Prometheus로 보냅니다.
+prometheus.exporter.self "default" { }
+
+prometheus.scrape "self" {
+	targets    = prometheus.exporter.self.default.targets
+	forward_to = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+	endpoint {
+		url = "<PROM_URL>"
+
+		basic_auth {
+			username      = "<PROM_USER>"
+			password_file = sys.env("HOME") + "/.config/alloy/cloud.token"
+		}
+	}
+}

@@ -4,10 +4,14 @@ use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use unicode_normalization::UnicodeNormalization;
 
+use crate::code::CodeMask;
+use crate::comments::{Notice, hidden_rest_warning, strip};
 use crate::syntax::{BLOCK_ID_RE, HEADING_RE, frontmatter_range};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex, is_korean};
-use crate::walker::{skipped_link_warning, walk_markdown};
+use crate::walker::{draft_notes, skipped_link_warning, walk_markdown};
+use crate::warnings::{self, Kind};
 
 /// Raw frontmatter as it appears in the YAML block.
 /// Dates are kept as strings to avoid YAML date auto-parsing.
@@ -70,13 +74,17 @@ pub fn slugify_heading(heading: &str) -> String {
 
 /// Extract all headings from markdown content and return their slugs.
 /// Handles duplicate headings by appending -1, -2, etc. (matching rehype-slug).
-fn extract_headings(content: &str) -> Vec<String> {
+///
+/// `content` is a body whose code `mask` has taken out, so a line of code
+/// that starts with `#` is not counted. The slug is made from the heading as
+/// written, code in it included.
+fn extract_headings(content: &str, mask: &CodeMask) -> Vec<String> {
     let mut slugs = Vec::new();
     let mut counts: HashMap<String, usize> = HashMap::new();
 
     for cap in HEADING_RE.captures_iter(content) {
-        let raw = cap[2].trim();
-        let base_slug = slugify_heading(raw);
+        let raw = mask.restore(cap[2].trim());
+        let base_slug = slugify_heading(&raw);
         let count = counts.entry(base_slug.clone()).or_insert(0);
         let slug = if *count == 0 {
             base_slug.clone()
@@ -91,15 +99,27 @@ fn extract_headings(content: &str) -> Vec<String> {
 }
 
 /// Extract block ID annotations (`^block-id`) from markdown content.
-/// Returns a map of block_id -> the line text (without the `^block-id` suffix).
-fn extract_blocks(content: &str) -> HashMap<String, String> {
+/// Returns a map of block_id -> the text of the block.
+///
+/// An id at the end of a line names that line, and the text kept is the
+/// line as written, without the id. `content` is `body` with its code taken
+/// out by `mask`, so `^word` at the end of a line of code names no block.
+///
+/// An id on a line of its own names the block before it, a table, a list,
+/// a quote, and the text kept is that whole block (`blocks.rs`). It is read
+/// from `body`, the text as written.
+fn extract_blocks(body: &str, content: &str, mask: &CodeMask) -> HashMap<String, String> {
     let mut blocks = HashMap::new();
     for line in content.lines() {
         if let Some(cap) = BLOCK_ID_RE.captures(line) {
             let block_id = cap[1].to_string();
-            let text = BLOCK_ID_RE.replace(line, "").trim().to_string();
+            let text = mask.restore(BLOCK_ID_RE.replace(line, "").trim());
             blocks.insert(block_id, text);
         }
+    }
+    for named in crate::blocks::named_by_a_line(body) {
+        let text = crate::blocks::text_of(body, &named).to_string();
+        blocks.insert(named.id, text);
     }
     blocks
 }
@@ -196,6 +216,16 @@ pub struct ScanOutcome {
     pub index: VaultIndex,
     /// Links the walker skipped in either folder, NOTES first, each sorted.
     pub skipped_links: Vec<PathBuf>,
+    /// One warning line for each note that was hidden from some line to its
+    /// end, because a comment in it never closes or has no agreed end
+    /// (`comments::Reason`). In the order the notes were read. The caller
+    /// prints the ones of the scan it publishes from, so the line numbers are
+    /// those of the files as a stamping run leaves them.
+    pub hidden_rest_warnings: Vec<String>,
+    /// One warning line for each note and each notation of a community
+    /// plugin that the note holds (`plugins`). In the order the notes were
+    /// read; the caller prints them with the ones above.
+    pub plugin_syntax_warnings: Vec<String>,
     /// Notes found under PAGES after the skip rules (0 = the folder is empty).
     pub page_count: usize,
 }
@@ -203,8 +233,9 @@ pub struct ScanOutcome {
 /// Scan NOTES and, when present, PAGES into one index (BR1.4, BR1.5, BR1.7).
 ///
 /// Both folders are walked first. With `report_links`, each skipped link is
-/// printed once, before any note is read (observability-design §2 row 3); the
-/// stamping rescan passes `false` so a link is never reported twice.
+/// given as a warning, before any note is read (observability-design §2
+/// row 3). The stamping rescan runs inside `warnings::repeating`, so a link
+/// the first scan reported is not reported twice.
 pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> Result<ScanOutcome> {
     let mut roots = vec![(notes, NoteSource::Notes)];
     if let Some(pages) = pages {
@@ -213,14 +244,17 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
 
     let mut walked = Vec::new();
     let mut skipped_links = Vec::new();
+    let mut drafts = Vec::new();
     for (root, source) in roots {
         let (files, links) = walk_markdown(root)?;
         skipped_links.extend(links);
         walked.push((root, source, files));
+        // By name alone: no draft is opened (`walker::draft_notes`).
+        drafts.extend(draft_notes(root)?);
     }
     if report_links {
         for link in &skipped_links {
-            eprintln!("{}", skipped_link_warning(link));
+            warnings::warn(Kind::Source, skipped_link_warning(link));
         }
     }
 
@@ -244,9 +278,21 @@ pub fn scan_sources(notes: &Path, pages: Option<&Path>, report_links: bool) -> R
         .iter()
         .filter(|n| n.post.source == NoteSource::Pages)
         .count();
+    let hidden_rest_warnings: Vec<String> = notes_read
+        .iter()
+        .filter_map(|n| n.hidden_rest.clone())
+        .collect();
+    let plugin_syntax_warnings: Vec<String> = notes_read
+        .iter()
+        .flat_map(|n| n.plugin_syntax.iter().cloned())
+        .collect();
+    let mut index = build_index(notes_read);
+    index.drafts = drafts;
     Ok(ScanOutcome {
-        index: build_index(notes_read),
+        index,
         skipped_links,
+        hidden_rest_warnings,
+        plugin_syntax_warnings,
         page_count,
     })
 }
@@ -258,30 +304,51 @@ struct NoteOrigin {
 }
 
 /// Read and parse one note.
+///
+/// The title and the text are composed to NFC here, in memory only, because
+/// every later lookup (wikilinks, embeds, `hub_parent`, slugs) compares bytes.
+/// Obsidian writes link targets in NFC, but a file restored through iCloud can
+/// come back with a decomposed (NFD) name, which looks the same and matches
+/// nothing.
 fn read_note(
     path: &Path,
     origin: &NoteOrigin,
     git_dates: &HashMap<PathBuf, String>,
 ) -> Result<ScannedNote> {
-    let content = std::fs::read_to_string(path)
-        .with_context(|| format!("failed to read {}", path.display()))?;
+    let content: String = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read {}", path.display()))?
+        .nfc()
+        .collect();
 
-    let filename = path
+    let filename: String = path
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy()
-        .to_string();
+        .nfc()
+        .collect();
 
     let slug = slugify(&filename);
+    // Hidden text leaves here, before anything is derived from the note: the
+    // body, embeds, search index, previews and links all read what is kept.
+    let (content, notice) = without_comments(&content);
+    let hidden_rest = notice.map(|notice| hidden_rest_warning(path, notice.line, notice.reason));
     let (frontmatter, body) = parse_frontmatter(&content);
+    // Looked for in what is published: a notation inside a comment is gone.
+    let plugin_syntax = crate::plugins::find(body)
+        .iter()
+        .map(|found| crate::plugins::warning(path, found))
+        .collect();
 
     // The walker yields canonical paths, so they match git's canonical keys.
     let updated = git_dates.get(path).cloned();
     let created = frontmatter.created.or_else(|| file_created_date(path));
 
-    // Extract headings and blocks during the scan to avoid re-parsing.
-    let headings = extract_headings(body);
-    let blocks = extract_blocks(body);
+    // Extract headings and blocks during the scan to avoid re-parsing. They
+    // are looked for outside code.
+    let mut mask = CodeMask::default();
+    let outside_code = mask.hide(body);
+    let headings = extract_headings(&outside_code, &mask);
+    let blocks = extract_blocks(body, &outside_code, &mask);
 
     let post = PostMeta {
         slug,
@@ -303,7 +370,28 @@ fn read_note(
         post,
         headings,
         blocks,
+        hidden_rest,
+        plugin_syntax,
     })
+}
+
+/// The note with Obsidian and HTML comments removed from its body. The
+/// frontmatter is kept byte for byte. The notice, if the rest of the note was
+/// hidden, carries the line in the file.
+fn without_comments(content: &str) -> (String, Option<Notice>) {
+    let body_start = match frontmatter_range(content) {
+        Some(range) => range.end + 4, // past the closing "\n---"
+        None => 0,
+    };
+    let (frontmatter, body) = content.split_at(body_start);
+    let stripped = strip(body);
+    // The body starts on the line that ends the frontmatter.
+    let lines_before = frontmatter.matches('\n').count();
+    let notice = stripped.notice.map(|notice| Notice {
+        line: notice.line + lines_before,
+        ..notice
+    });
+    (format!("{frontmatter}{}", stripped.text), notice)
 }
 
 /// One scanned note with the fragments extracted from its body.
@@ -311,6 +399,10 @@ struct ScannedNote {
     post: PostMeta,
     headings: Vec<String>,
     blocks: HashMap<String, String>,
+    /// The warning line, when the note was hidden from some line to its end.
+    hidden_rest: Option<String>,
+    /// One warning line for each plugin notation the note holds.
+    plugin_syntax: Vec<String>,
 }
 
 /// Sort notes into the fixed scan order (slug, source, path) and build the
@@ -340,9 +432,12 @@ fn build_index(mut notes: Vec<ScannedNote>) -> VaultIndex {
             && p.source == NoteSource::Notes
             && posts[prev].source == NoteSource::Notes
         {
-            eprintln!(
-                "warning: slug collision '{}' — '{}' overwrites '{}'",
-                p.slug, p.title, posts[prev].title
+            warnings::warn(
+                Kind::Source,
+                format_args!(
+                    "warning: slug collision '{}' — '{}' overwrites '{}'",
+                    p.slug, p.title, posts[prev].title
+                ),
             );
         }
     }
@@ -359,6 +454,7 @@ fn build_index(mut notes: Vec<ScannedNote>) -> VaultIndex {
         name_map,
         heading_map,
         block_map,
+        drafts: Vec::new(),
     }
 }
 
@@ -378,7 +474,10 @@ fn parse_frontmatter(content: &str) -> (RawFrontmatter, &str) {
             let fm: RawFrontmatter = match serde_yml::from_str(yaml_str) {
                 Ok(fm) => fm,
                 Err(e) => {
-                    eprintln!("warning: malformed YAML frontmatter, using defaults: {e}");
+                    warnings::warn(
+                        Kind::Source,
+                        format_args!("warning: malformed YAML frontmatter, using defaults: {e}"),
+                    );
                     RawFrontmatter::default()
                 }
             };

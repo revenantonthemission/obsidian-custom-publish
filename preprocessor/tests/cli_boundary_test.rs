@@ -340,6 +340,12 @@ fn pages_holding_only_an_image_prints_the_empty_notice() {
 #[test]
 fn fixture_pages_folder_prints_no_notice_and_counts_one_page() {
     let f = fixture();
+    // The fixture page links to two notes of the fixture posts folder. A
+    // link to a note that is not there stops the run, so this posts folder
+    // gets notes of those names.
+    for name in ["Simple Post.md", "Fixture Homepage.md"] {
+        put(&f.notes, name, "---\npublished: 2024-02-02\n---\n글.\n");
+    }
     let fixture_pages = Path::new("../fixtures/vault/Pages");
     let (notices, pages) = run_ok(&f, Some(fixture_pages));
     assert!(notices.is_empty(), "unexpected notices: {notices:?}");

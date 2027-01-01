@@ -1,0 +1,130 @@
+name: protected-paths
+
+# Does this pull request change a protected path? If it does, the owner has to
+# approve it as a change window before this check turns green.
+# The rule: harness/rules/protected-paths.md
+# The list: ops/verify/protected-paths.txt
+# How to turn this on, test it and approve a window: docs/ops/branch-rules.md
+#
+# Keep these true when editing this file:
+#   - This is the only workflow that uses `pull_request_target`. GitHub takes
+#     this file and the checkouts below from the default branch, so a pull
+#     request cannot change the check that judges it.
+#   - Pull request code is never checked out, fetched, built or run here. The
+#     jobs only read from the API: the names of the changed files, the rules
+#     of the environment and the review history of the run.
+#   - The token is read-only and no job reads a secret. The `change-window`
+#     environment holds no secret; it exists only to wait for the owner.
+#   - Expressions fill `env:`, `with:` and `if:`. None appears inside a script.
+#   - Actions are pinned to a full commit hash, with the release in a comment.
+#   - The job named `protected-paths` is the required check. It never skips:
+#     GitHub counts a skipped job as passed. That is why the job and its step
+#     run on `always()`. With `!cancelled()`, cancelling a run that waits for
+#     the owner would skip the job and turn the check green.
+#   - There is no `edited` trigger: a title edit would start a run that
+#     replaces an approved one.
+on:
+  pull_request_target:
+    branches: [develop, main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: protected-paths-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  detect:
+    name: detect
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      verdict: ${{ steps.check.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/verify
+
+      - name: Which changed files are protected paths
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node ops/verify/check-protected-paths.mjs --repo "$GITHUB_REPOSITORY" --pr "$PR_NUMBER" --head-sha "$HEAD_SHA" --github-output
+
+  change-window:
+    # Waits for the owner. Runs only when a protected path is changed and the
+    # pull request is ready for review: a draft does not ask.
+    name: change-window
+    needs: detect
+    if: needs.detect.outputs.verdict == 'window' && github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: change-window
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: ops/verify
+
+      # GitHub creates a missing environment on first use, with no rules, and
+      # then this job would wait for nobody. Fail unless the environment
+      # requires a reviewer and this run's review history holds an approval.
+      - name: The wait for the owner was real
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node ops/verify/check-protected-paths.mjs --repo "$GITHUB_REPOSITORY" --check-environment change-window --run-id "$GITHUB_RUN_ID"
+
+  protected-paths:
+    # The required check. Green only when no protected path is changed, when
+    # the pull request promotes develop to main, or when the owner approved.
+    name: protected-paths
+    needs: [detect, change-window]
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verdict
+        if: ${{ always() }}
+        env:
+          DETECT: ${{ needs.detect.result }}
+          VERDICT: ${{ needs.detect.outputs.verdict }}
+          WINDOW: ${{ needs.change-window.result }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+        run: |
+          if [ "$DETECT" != "success" ]; then
+            echo "The detect job did not finish ($DETECT), so there is no verdict."
+            exit 1
+          fi
+          case "$VERDICT" in
+            clean)
+              echo "No protected path is changed."
+              ;;
+            promotion)
+              echo "Promotion of develop to main: each change was judged when it entered develop."
+              ;;
+            window)
+              if [ "$WINDOW" = "success" ]; then
+                echo "A protected path is changed, and the owner approved this pull request as a change window."
+              elif [ "$DRAFT" = "true" ]; then
+                echo "A protected path is changed. A draft does not ask the owner."
+                echo "Mark the pull request ready for review to ask for a change window."
+                exit 1
+              else
+                echo "A protected path is changed and the change window was not approved ($WINDOW)."
+                exit 1
+              fi
+              ;;
+            *)
+              echo "Unknown verdict: $VERDICT"
+              exit 1
+              ;;
+          esac

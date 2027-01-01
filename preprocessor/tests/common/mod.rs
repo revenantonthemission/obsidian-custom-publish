@@ -140,5 +140,6 @@ pub fn make_index(mut posts: Vec<PostMeta>) -> VaultIndex {
         name_map,
         heading_map,
         block_map,
+        drafts: Vec::new(),
     }
 }

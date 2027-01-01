@@ -14,12 +14,16 @@ import { transformerMetaHighlight } from '@shikijs/transformers';
 import rehypeSlug from 'rehype-slug';
 import rehypeStringify from 'rehype-stringify';
 import path from 'node:path';
-import { EXIT, visit } from 'unist-util-visit';
+import { EXIT, SKIP, visit } from 'unist-util-visit';
 import type { Root, Element, ElementContent, Text } from 'hast';
 import type { Transformer } from 'unified';
 import type { ThemeRegistration } from '@shikijs/types';
+import { rehypeCallouts } from './callouts';
 import { rehypeHomeSections } from './home-sections';
+import { rehypeAllowedHtml, removedHtml } from './html-allowlist';
 import { assetImageSize } from './image-size';
+import { rehypeImageSizeSyntax } from './image-size-syntax';
+import { textWithLineBreaks } from './line-breaks';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
 // every syntax color reaches 4.5:1 on the code panel token --c-code-bg
 // (tests/unit/hig-tokens.test.ts recomputes that from these files).
@@ -49,6 +53,11 @@ export interface RenderOptions {
    * way data.ts finds content/: next to the site folder Astro builds in.
    */
   readonly assetsDir?: string;
+  /**
+   * What a build message calls the note when the allowlist takes HTML out of
+   * it (html-allowlist.ts): `posts/<slug>`. Without it there is no message.
+   */
+  readonly source?: string;
 }
 
 const DEFAULT_ASSETS_DIR = path.resolve('../content/assets');
@@ -170,59 +179,149 @@ function rehypeImageLoading(): Transformer<Root> {
   };
 }
 
+/** The caption of `node`: the alt text of an image that has one. */
+function captionOf(node: ElementContent): string | null {
+  if (node.type !== 'element' || node.tagName !== 'img') return null;
+  const { alt } = node.properties;
+  return typeof alt === 'string' && alt !== '' && alt !== 'image' ? alt : null;
+}
+
+/** `image` in a figure, with `caption` below it. */
+function captionedFigure(image: Element, caption: string): Element {
+  return {
+    type: 'element',
+    tagName: 'figure',
+    properties: { className: ['image-figure'] },
+    children: [
+      image,
+      {
+        type: 'element',
+        tagName: 'figcaption',
+        properties: {},
+        children: [{ type: 'text', value: caption }],
+      },
+    ],
+  };
+}
+
+function isBlank(node: ElementContent): boolean {
+  return node.type === 'text' && node.value.trim() === '';
+}
+
+function isBreak(node: ElementContent): boolean {
+  return node.type === 'element' && node.tagName === 'br';
+}
+
 /**
- * Wraps an image that has alt text in a figure with that caption. An image
- * alone in a Markdown paragraph becomes the figure itself; an image inline
- * with other text, or inside a link, keeps only its alt text so the HTML never
- * nests block content in a paragraph or a link.
+ * The children of a paragraph, line by line. A text is cut at every line
+ * ending it holds; an element stays whole on the line where it starts. The
+ * `<br>` of a line break stands at the end of its line: the line ending
+ * comes right behind it (line-breaks.ts).
+ */
+function paragraphLines(children: ElementContent[]): ElementContent[][] {
+  const lines: ElementContent[][] = [[]];
+  for (const child of children) {
+    if (child.type !== 'text') {
+      lines.at(-1)?.push(child);
+      continue;
+    }
+    child.value.split('\n').forEach((piece, at) => {
+      if (at > 0) lines.push([]);
+      if (piece !== '') lines.at(-1)?.push({ type: 'text', value: piece });
+    });
+  }
+  return lines;
+}
+
+/**
+ * The image that stands alone on `line`, if one does. The line break at the
+ * end of the line only ends it.
+ */
+function loneImage(line: ElementContent[]): Element | null {
+  const held = line.filter((node) => !isBlank(node));
+  const last = held.at(-1);
+  if (last !== undefined && isBreak(last)) held.pop();
+  const [only] = held;
+  if (held.length !== 1 || only?.type !== 'element' || only.tagName !== 'img') return null;
+  return only;
+}
+
+/**
+ * What stands in place of `paragraph` when one of its lines is a captioned
+ * image alone: that image as a figure, and the lines around it as
+ * paragraphs. `null` when it has no such line.
+ */
+function paragraphWithFigures(paragraph: Element): ElementContent[] | null {
+  const lines = paragraphLines(paragraph.children);
+  const figures = lines.map((line) => {
+    const image = loneImage(line);
+    const caption = image === null ? null : captionOf(image);
+    return image === null || caption === null ? null : captionedFigure(image, caption);
+  });
+  if (figures.every((figure) => figure === null)) return null;
+
+  const blocks: ElementContent[] = [];
+  let open: ElementContent[] = [];
+  const close = () => {
+    // The break that ended the last line led to the figure, which is a block
+    // of its own now. A paragraph does not end with a line break.
+    while (open.length > 0) {
+      const last = open[open.length - 1];
+      if (last === undefined || !(isBlank(last) || isBreak(last))) break;
+      open.pop();
+    }
+    if (open.some((node) => !isBlank(node))) {
+      blocks.push({ ...paragraph, children: open });
+    }
+    open = [];
+  };
+  lines.forEach((line, at) => {
+    const figure = figures[at];
+    if (figure) {
+      close();
+      blocks.push(figure);
+      return;
+    }
+    if (open.length > 0) open.push({ type: 'text', value: '\n' });
+    open.push(...line);
+  });
+  close();
+  return blocks.flatMap((block, at) =>
+    at === 0 ? [block] : [{ type: 'text', value: '\n' } satisfies Text, block]
+  );
+}
+
+/**
+ * Wraps an image that has alt text in a figure with that caption.
+ *
+ * In a paragraph, an image is a figure when it stands alone on its line. The
+ * preprocessor writes an embedded image file as a Markdown image, and
+ * Markdown makes one paragraph of lines without a blank line between them:
+ * two images on two lines, or an image and the text right below it. The
+ * figure takes the place of its line, and the lines around it stay
+ * paragraphs, so the HTML never nests a figure in a paragraph.
+ *
+ * An image with other text on its line, or inside a link, keeps only its alt
+ * text. Outside a paragraph (a list item, a table cell, HTML written in a
+ * note) an image with alt text is a figure where it stands.
  */
 function rehypeImageCaption() {
   return (tree: Root) => {
     visit(tree, 'element', (node: Element, index, parent) => {
       if (!parent || index === undefined) return;
-      if (node.tagName !== 'img') return;
-
-      const alt = node.properties.alt;
-      if (typeof alt !== 'string' || !alt || alt === 'image') return;
-
-      // Inline images, including linked images, stay inline.
-      if (parent.type === 'element' && parent.tagName === 'a') return;
-      if (parent.type === 'element' && parent.tagName === 'p') {
-        const meaningful = parent.children.filter(
-          (child) => child.type !== 'text' || child.value.trim() !== ''
-        );
-        if (meaningful.length !== 1 || meaningful[0] !== node) return;
-      }
-
-      const figure: Element = {
-        type: 'element',
-        tagName: 'figure',
-        properties: { className: ['image-figure'] },
-        children: [
-          node,
-          {
-            type: 'element',
-            tagName: 'figcaption',
-            properties: {},
-            children: [{ type: 'text', value: alt }],
-          },
-        ],
-      };
-      parent.children[index] = figure;
+      const caption = captionOf(node);
+      if (caption === null) return;
+      if (parent.type === 'element' && (parent.tagName === 'a' || parent.tagName === 'p')) return;
+      parent.children[index] = captionedFigure(node, caption);
     });
 
-    // Markdown puts a standalone image in a paragraph. Move the figure out of
-    // that paragraph instead of leaving invalid <p><figure>…</figure></p>.
     visit(tree, 'element', (node: Element, index, parent) => {
       if (!parent || index === undefined) return;
       if (node.tagName !== 'p') return;
-      const meaningful = node.children.filter(
-        (child) => child.type !== 'text' || child.value.trim() !== ''
-      );
-      if (meaningful.length !== 1) return;
-      const only = meaningful[0];
-      if (only?.type !== 'element' || only.tagName !== 'figure') return;
-      parent.children[index] = only;
+      const blocks = paragraphWithFigures(node);
+      if (blocks === null) return;
+      parent.children.splice(index, 1, ...blocks);
+      return [SKIP, index + blocks.length];
     });
   };
 }
@@ -230,17 +329,28 @@ function rehypeImageCaption() {
 /**
  * Renders a caption's inline content. A caption arrives as plain text — an
  * image's alt text, or a diagram fence's `caption` parameter — so math such as
- * `$X_1$` needs its own pass to become typeset.
+ * `$X_1$` needs its own pass to become typeset. The preprocessor leaves a
+ * caption as the note has it, so here a single `$` still opens math.
  */
 const captionProcessor = unified()
   .use(remarkParse)
   .use(remarkMath)
   .use(remarkRehype)
+  // A caption is read as Markdown a second time here, behind the allowlist
+  // of the main pipeline: a link or an image written in it passes the same
+  // list (html-allowlist.ts).
+  .use(rehypeAllowedHtml)
   .use(rehypeKatex, { strict: false });
 
-/** The inline content of a caption, with its math rendered. */
-function captionContent(caption: string): ElementContent[] {
-  const rendered = captionProcessor.runSync(captionProcessor.parse(caption));
+/** The file a pipeline step is handed: the note being rendered. */
+type NoteFile = Parameters<Transformer<Root>>[1];
+
+/**
+ * The inline content of a caption, with its math rendered. `file` is the
+ * note's: what the allowlist takes out of a caption is counted with the rest.
+ */
+function captionContent(caption: string, file: NoteFile): ElementContent[] {
+  const rendered = captionProcessor.runSync(captionProcessor.parse(caption), file);
   const paragraph = rendered.children[0];
   if (paragraph?.type === 'element' && paragraph.tagName === 'p') return paragraph.children;
   return [{ type: 'text', value: caption }];
@@ -251,8 +361,8 @@ function captionContent(caption: string): ElementContent[] {
  * carriers, so the markdown pipeline never sees them; this pass gives them the
  * same math the body text gets.
  */
-function rehypeCaptionContent() {
-  return (tree: Root) => {
+function rehypeCaptionContent(): Transformer<Root> {
+  return (tree, file) => {
     visit(tree, 'element', (node: Element) => {
       if (node.tagName !== 'figcaption') return;
       // A caption that already carries markup keeps it; only plain text is
@@ -260,7 +370,7 @@ function rehypeCaptionContent() {
       if (node.children.some((child) => child.type !== 'text')) return;
       const text = node.children.map((child) => (child as Text).value).join('');
       if (!text.trim()) return;
-      node.children = captionContent(text);
+      node.children = captionContent(text, file);
     });
   };
 }
@@ -297,7 +407,11 @@ function createProcessor(homeSections: boolean) {
       // *[ABBR]: definition — hides the definition line and wraps occurrences
       // in <abbr title="...">.
       .use(remarkAbbr)
-      .use(remarkMath)
+      // Math is only what stands between `$$`. The preprocessor decides which
+      // `$` of a note are math and writes every formula that way
+      // (`preprocessor/src/math.rs`), so a single `$` here is a character: an
+      // amount of money, an address, a shell variable.
+      .use(remarkMath, { singleDollarTextMath: false })
       .use(remarkRehype, {
         allowDangerousHtml: true,
         // Korean names for the GFM footnote section and its back-references,
@@ -310,9 +424,24 @@ function createProcessor(homeSections: boolean) {
           // Drop abbr definition nodes: without a handler remark-rehype falls
           // back to rendering their title text as bare body text.
           abbrDefinition: () => undefined,
+          // A line ending in a paragraph's text is a line break, as Obsidian
+          // shows it (line-breaks.ts).
+          text: textWithLineBreaks,
         },
       })
-      .use(rehypeRaw) // Pass through raw HTML from preprocessor (callout divs, wikilink anchors)
+      // `![글|100](주소)`: the size behind the bar becomes the image's width
+      // (image-size-syntax.ts). Before rehypeRaw, so an `<img>` tag written in
+      // a note is not read.
+      .use(rehypeImageSizeSyntax)
+      // The HTML in a note becomes elements: what the preprocessor wrote (link
+      // anchors, diagrams, block ids) and what the author wrote.
+      .use(rehypeRaw)
+      // Only what the allowlist names stays (html-allowlist.ts). Right behind
+      // rehypeRaw and before every step below: those add the site's own
+      // elements, which are not read again.
+      .use(rehypeAllowedHtml)
+      // A quote that starts with `[!type]` becomes a callout (callouts.ts).
+      .use(rehypeCallouts)
       .use(rehypeShiki, {
         themes: {
           light: xcodeLight,
@@ -358,7 +487,22 @@ export async function renderMarkdown(md: string, options: RenderOptions = {}): P
   const processor = options.homeSections === true ? homeProcessor : postProcessor;
   const data = options.assetsDir === undefined ? {} : { assetsDir: options.assetsDir };
   const result = await processor.process({ value: md, data });
+  if (options.source !== undefined) reportRemovedHtml(options.source, removedHtml(result));
   return String(result);
+}
+
+/**
+ * Says in the build output what the allowlist took out of a note, so that
+ * HTML that is missing from a page can be traced. The words are the
+ * allowlist's own and tag and attribute names; no text of the note.
+ */
+function reportRemovedHtml(source: string, removed: ReadonlyMap<string, number>): void {
+  if (removed.size === 0) return;
+  // In the order of the characters' codes, the same on every machine.
+  const parts = [...removed]
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([what, count]) => (count > 1 ? `${what} (${count} times)` : what));
+  console.warn(`html-allowlist: ${source}: took out ${parts.join(', ')}`);
 }
 
 /** Wraps each H2 section of already-rendered homepage HTML in section.home-card. */

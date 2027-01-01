@@ -10,7 +10,7 @@ published: 2025-02-10
 
 This links to [[Simple Post]] and also uses an [[Simple Post|alias link]].
 
-It also has a [[Nonexistent Page]] link.
+It also has a Nonexistent Page link.
 
 ## Heading References
 
