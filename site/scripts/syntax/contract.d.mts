@@ -49,6 +49,7 @@ export interface GeneratedNote {
 
 export const KINDS: Readonly<Record<SyntaxKind, string>>;
 export const GROUNDS: Readonly<Record<SyntaxGround, string>>;
+export const UNCOUNTED_GAPS: Readonly<Record<string, string>>;
 export const SUPPORT_NOTES: readonly string[];
 export const GENERATED_NOTES: readonly GeneratedNote[];
 export const rows: readonly SyntaxRow[];

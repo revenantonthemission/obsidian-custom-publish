@@ -36,6 +36,7 @@ import {
   GROUNDS,
   KINDS,
   SUPPORT_NOTES,
+  UNCOUNTED_GAPS,
   hiddenMarker,
   rows,
   type SyntaxRow,
@@ -48,6 +49,7 @@ const REPO_ROOT = resolve(SITE_ROOT, '..');
 const VAULT = join(REPO_ROOT, 'fixtures', 'vault', 'Syntax');
 const PREPROCESSOR = join(REPO_ROOT, 'preprocessor', 'target', 'release', 'obsidian-press');
 const CONTRACT_FILE = 'site/scripts/syntax/contract.mjs';
+const COUNT_FILE = 'preprocessor/src/gaps.rs';
 const WRITE_TABLE = 'node site/scripts/syntax/table.mjs --write';
 const KEEP = Boolean(process.env.SYNTAX_CONTRACT_KEEP);
 
@@ -347,7 +349,8 @@ describe('Obsidian syntax on the published site', () => {
         expect(
           failures.length,
           `${row.id} now matches Obsidian. Record it: in ${CONTRACT_FILE} set its status to ` +
-            `'same' and delete "today", then run ${WRITE_TABLE}`
+            `'same' and delete "today", then run ${WRITE_TABLE}. If the build counts the row ` +
+            `(${COUNT_FILE}), take it out there too`
         ).toBeGreaterThan(0);
       }
     }
@@ -367,6 +370,46 @@ describe('Obsidian syntax on the published site', () => {
     expect(printed.length, 'this vault no longer makes the build warn').toBeGreaterThan(0);
     expect(counted, `counted ${JSON.stringify(warnings)}, printed:\n${printed.join('\n')}`).toBe(
       printed.length
+    );
+  });
+
+  // The build counts how often the notes use the notation of each gap row, so
+  // the gaps can be closed in the order the notes need (preprocessor/src/gaps.rs).
+  // Two lists name the gaps, one there and one here; this test keeps them one.
+  test('the build counts the notation of every gap row, and of no other row', () => {
+    const report: unknown = JSON.parse(
+      readFileSync(join(published.content, 'run-report.json'), 'utf8')
+    );
+    const counts = (report as { syntax_gaps: Record<string, { notes: number; places: number }> })
+      .syntax_gaps;
+    const gaps = rows.filter((row) => row.status === 'gap').map((row) => row.id);
+
+    expect(
+      Object.keys(UNCOUNTED_GAPS).filter((id) => !gaps.includes(id)),
+      `UNCOUNTED_GAPS in ${CONTRACT_FILE} names rows that are no gap (any more)`
+    ).toEqual([]);
+    expect(
+      Object.keys(counts).filter((id) => !gaps.includes(id)),
+      `the build counts rows that are no gap (any more): take them out of ${COUNT_FILE}`
+    ).toEqual([]);
+    expect(
+      gaps.filter((id) => !(id in counts) && !(id in UNCOUNTED_GAPS)),
+      `gap rows the build does not count: count them in ${COUNT_FILE}, or name them in ` +
+        `UNCOUNTED_GAPS in ${CONTRACT_FILE} with the reason`
+    ).toEqual([]);
+    expect(
+      Object.keys(UNCOUNTED_GAPS).filter((id) => id in counts),
+      'rows that are both counted and named as not counted'
+    ).toEqual([]);
+
+    // A counted row has its own note in this vault (unless the row is not
+    // judged), so the count must find the notation at least there.
+    const unseen = judged
+      .filter((row) => row.status === 'gap' && row.id in counts)
+      .filter((row) => counts[row.id].notes < 1 || counts[row.id].places < 1)
+      .map((row) => row.id);
+    expect(unseen, `the count does not see these rows in their own notes (${COUNT_FILE})`).toEqual(
+      []
     );
   });
 });
