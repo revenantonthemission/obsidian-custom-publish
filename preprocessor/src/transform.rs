@@ -454,6 +454,9 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
 /// highlight come back as they were written: the site reads what stands
 /// between `<mark>` and `</mark>` as Markdown, so a `<` escaped inside code
 /// would show as `&lt;`, and one escaped inside math would break the formula.
+///
+/// A link that the link passes made inside the body stays a link
+/// (`highlight_body`).
 fn convert_highlights(content: &str) -> String {
     scan_highlight_spans(content, |body: &str| {
         let (stripped, class) = recognize_highlight_body(body);
@@ -464,8 +467,32 @@ fn convert_highlights(content: &str) -> String {
         let class_attr = class
             .map(|c| format!(r#" class="{}""#, c.as_str()))
             .unwrap_or_default();
-        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
+        format!(r#"<mark{class_attr}>{}</mark>"#, highlight_body(&stripped))
     })
+}
+
+/// A link as the link passes write it into a line (`post_link`, `own_link`,
+/// `convert_markdown_links`): the tag that opens it, to a post, to the first
+/// page or to a place in the note itself, its text, and the tag that closes
+/// it. The text holds no `<`: the passes escape it or keep it behind a mark.
+static MADE_LINK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r##"<a href="(?:/posts/[^"<>]*|/|#[^"<>]*)">[^<]*</a>"##).unwrap());
+
+/// The body of a highlight, escaped for HTML. The highlight pass runs after
+/// the link passes, so a link in the body is a tag by now: it goes out as it
+/// is, text included, which its pass has escaped already. Escaping it again
+/// would show the tag as text. Any other tag in the body is escaped as
+/// before.
+fn highlight_body(body: &str) -> String {
+    let mut written = String::with_capacity(body.len());
+    let mut at = 0;
+    for link in MADE_LINK_RE.find_iter(body) {
+        written.push_str(&html_escape(&body[at..link.start()]));
+        written.push_str(link.as_str());
+        at = link.end();
+    }
+    written.push_str(&html_escape(&body[at..]));
+    written
 }
 
 /// Remove the recognized marker prefix from every highlight body in a run of
@@ -3642,6 +3669,50 @@ mod tests {
     fn convert_highlights_default_unchanged_bytes() {
         let result = convert_highlights("==plain==");
         assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    #[test]
+    fn convert_highlights_keeps_a_link_that_the_link_passes_made() {
+        // To a post, to a place in the note itself, to the first page. The
+        // text of the link is escaped once, by the pass that made it.
+        assert_eq!(
+            convert_highlights(r#"==<a href="/posts/target#sec">이름 &lt; 값</a> 강조 & 끝=="#),
+            r#"<mark><a href="/posts/target#sec">이름 &lt; 값</a> 강조 &amp; 끝</mark>"#
+        );
+        assert_eq!(
+            convert_highlights(r##"==🔴<a href="#here">여기</a> 와 <a href="/">첫 화면</a>=="##),
+            r##"<mark class="hl-red"><a href="#here">여기</a> 와 <a href="/">첫 화면</a></mark>"##
+        );
+    }
+
+    #[test]
+    fn convert_highlights_escapes_every_other_tag_as_before() {
+        for (body, escaped) in [
+            ("<b>굵게</b>", "&lt;b&gt;굵게&lt;/b&gt;"),
+            (
+                r#"<a href="https://example.com">밖</a>"#,
+                "&lt;a href=&quot;https://example.com&quot;&gt;밖&lt;/a&gt;",
+            ),
+            (
+                r#"<a href="/posts/x" onclick="y">글</a>"#,
+                "&lt;a href=&quot;/posts/x&quot; onclick=&quot;y&quot;&gt;글&lt;/a&gt;",
+            ),
+            (
+                r#"<a href="/posts/x"><img src=y></a>"#,
+                "&lt;a href=&quot;/posts/x&quot;&gt;&lt;img src=y&gt;&lt;/a&gt;",
+            ),
+            // A link that the highlight cuts in two is no link inside it.
+            (
+                r#"앞 <a href="/posts/x">이름"#,
+                "앞 &lt;a href=&quot;/posts/x&quot;&gt;이름",
+            ),
+        ] {
+            assert_eq!(
+                convert_highlights(&format!("=={body}==")),
+                format!("<mark>{escaped}</mark>"),
+                "{body}"
+            );
+        }
     }
 
     #[test]

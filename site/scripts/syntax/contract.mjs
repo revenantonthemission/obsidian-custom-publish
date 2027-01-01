@@ -378,6 +378,19 @@ export const rows = Object.freeze([
     text: [/a < b && c/],
     noText: [/&lt;|&amp;/],
   },
+  {
+    id: 'c15',
+    family: '강조',
+    name: '형광 안의 링크',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /<mark><a href="\/posts\/target-note\/?">Target Note<\/a> 를 보세요<\/mark>/,
+      /<mark><a href="\/posts\/target-note\/?">글<\/a> 도<\/mark>/,
+    ],
+    noText: [/<a href/],
+  },
 
   // ── 링크
   {
