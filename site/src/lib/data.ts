@@ -202,14 +202,18 @@ export function getOrdinaryPosts(): readonly PostMeta[] {
 // re-exported here so existing callers keep their import.
 export { sanitizeTag };
 
-export function getTagIndex(): Record<string, PostMeta[]> {
-  const all = getAllPostMeta();
-  const index: Record<string, PostMeta[]> = {};
-  for (const post of all) {
+/**
+ * The posts carrying each tag, by tag key. A Map, not an object: a tag is any
+ * word the owner types, and `constructor` is a member every object inherits.
+ */
+export function getTagIndex(contentDir: string = CONTENT_DIR): Map<string, PostMeta[]> {
+  const index = new Map<string, PostMeta[]>();
+  for (const post of getAllPostMeta(contentDir)) {
     for (const tag of post.tags) {
-      const safe = sanitizeTag(tag);
-      if (!index[safe]) index[safe] = [];
-      index[safe].push(post);
+      const key = sanitizeTag(tag);
+      const posts = index.get(key);
+      if (posts) posts.push(post);
+      else index.set(key, [post]);
     }
   }
   return index;

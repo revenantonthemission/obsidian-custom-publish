@@ -197,6 +197,20 @@ describe('built HTML: Korean names and hidden decoration', () => {
     }
   });
 
+  test('the 404 page offers search, the tag index and home, in that order', () => {
+    const notFound = pages.find(({ route }) => route === '/404.html');
+    const [actions] = byClass(notFound!.tree, 'div', 'not-found-actions');
+    const controls = findAll(
+      { type: 'root', children: [actions!.node] },
+      (node) => node.tagName === 'button' || node.tagName === 'a'
+    );
+    expect(controls.map(({ node }) => [text(node).trim(), attribute(node, 'href')])).toEqual([
+      ['사이트 검색', undefined],
+      ['태그 보기', '/writing/tags'],
+      ['홈으로', '/'],
+    ]);
+  });
+
   test('chrome icons are svg icons, never text glyphs (FR5.9)', () => {
     for (const { route, tree } of pages) {
       const chrome = [

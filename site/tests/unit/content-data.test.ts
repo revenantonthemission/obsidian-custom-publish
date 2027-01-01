@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 
 import * as data from '../../src/lib/data.js';
-import { getAllPostMeta, getHubs, getOrdinaryPosts } from '../../src/lib/data.js';
+import { getAllPostMeta, getHubs, getOrdinaryPosts, getTagIndex } from '../../src/lib/data.js';
 import type { PostMeta } from '../../src/lib/types.js';
 
 const SOURCE_ROOT = resolve('src');
@@ -139,6 +139,31 @@ describe('content seam and WR001 (NFR5.19)', () => {
   test('an empty manifest and an empty meta folder give no entries', () => {
     const dir = contentDir([], []);
     expect(getAllPostMeta(dir)).toEqual([]);
+  });
+
+  test('the tag index groups posts by tag key, newest first', () => {
+    const dir = contentDir(
+      [
+        postMeta('older', { published: '2024-01-01', tags: ['OS', '운영체제'] }),
+        postMeta('newer', { published: '2025-02-02', tags: ['os', 'a/b'] }),
+      ],
+      ['meta/newer.json', 'meta/older.json']
+    );
+    const index = getTagIndex(dir);
+    expect([...index].map(([key, posts]) => [key, posts.map((p) => p.slug)])).toEqual([
+      ['os', ['newer', 'older']],
+      ['a-b', ['newer']],
+      ['운영체제', ['older']],
+    ]);
+  });
+
+  // A tag is any word the owner types. On a plain object these two are
+  // inherited members, so the build used to die on a post tagged with one.
+  test.each(['constructor', '__proto__'])('the tag index takes %s as an ordinary tag', (tag) => {
+    const dir = contentDir([postMeta('a', { tags: [tag] })], ['meta/a.json']);
+    const index = getTagIndex(dir);
+    expect(index.size).toBe(1);
+    expect(index.get(tag)?.map((p) => p.slug)).toEqual(['a']);
   });
 });
 

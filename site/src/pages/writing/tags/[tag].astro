@@ -3,11 +3,11 @@ import BaseLayout from '../../../layouts/BaseLayout.astro';
 import BackLink from '../../../components/writing/BackLink.astro';
 import PostCard from '../../../components/PostCard.astro';
 import { getTagIndex, getPreviewSummary } from '../../../lib/data';
+import { tagHref } from '../../../lib/tag-urls.mjs';
 import '../../../styles/grouped.css';
 
 export function getStaticPaths() {
-  const tagIndex = getTagIndex();
-  return Object.keys(tagIndex).map((tag) => ({ params: { tag } }));
+  return [...getTagIndex().keys()].map((tag) => ({ params: { tag } }));
 }
 
 // A tag page (mockups W6, M4; FR4.3, FR4.5), at /writing/tags/<key> since U3
@@ -15,11 +15,10 @@ export function getStaticPaths() {
 // inset grouped list on the grouped background. The key is the address
 // module's (BR2.1), the same key the tag index and the redirect table use.
 const { tag } = Astro.params;
-const tagIndex = getTagIndex();
-const posts = tagIndex[tag!] || [];
+const posts = getTagIndex().get(tag!) ?? [];
 ---
 
-<BaseLayout title={`#${tag}`} surface="grouped">
+<BaseLayout title={`#${tag}`} canonicalUrl={tagHref(tag!)} surface="grouped">
   <header class="listing-header">
     <BackLink />
     <h1>#{tag}</h1>

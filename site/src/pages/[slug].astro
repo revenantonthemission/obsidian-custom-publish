@@ -3,6 +3,7 @@ import BaseLayout from '../layouts/BaseLayout.astro';
 import '../styles/highlight.css';
 import { getAllSitePages, getSitePageContent, getSitePageMeta } from '../lib/data';
 import { renderMarkdown } from '../lib/render';
+import { encodePath } from '../lib/tag-urls.mjs';
 
 export function getStaticPaths() {
   return getAllSitePages().map((page) => ({ params: { slug: page.slug } }));
@@ -14,7 +15,7 @@ if (!meta) return Astro.redirect('/404');
 const html = await renderMarkdown(getSitePageContent(meta.slug), { source: `pages/${meta.slug}` });
 ---
 
-<BaseLayout title={meta.title} surface="reading">
+<BaseLayout title={meta.title} canonicalUrl={encodePath(`/${meta.slug}`)} surface="reading">
   <article class="site-page">
     <h1>{meta.title}</h1>
     <div class="site-page-content" set:html={html} />

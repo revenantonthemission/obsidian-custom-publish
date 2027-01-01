@@ -296,8 +296,11 @@
   overflow-wrap: anywhere;
 }
 
+/* The color is named here too: base.css's `a:hover` ties with the links' own
+   rule above, so without it the order the two stylesheets load in decides. */
 .graph-list a:hover {
   background: var(--c-fill);
+  color: var(--c-tint-hover);
   text-decoration: none;
 }
 
