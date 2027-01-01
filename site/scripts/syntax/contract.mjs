@@ -2444,11 +2444,12 @@ export const rows = Object.freeze([
     family: '수식',
     name: '줄 가운데에 쓴 $$식$$',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['known'],
-    today: '문장 안 수식으로 나옵니다. 가운데에 따로 놓이지 않습니다.',
-    html: [/katex-display/],
+    // Set apart, between the words of its line and inside their paragraph.
+    html: [/<p>앞 글 <span class="katex-display">[\s\S]*<\/span> 뒤 글<\/p>/],
     noHtml: [/katex-error/],
+    noText: [/\$/],
   },
   {
     id: 'n29',
