@@ -1115,14 +1115,14 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 
 | 구분 | 가짓수 | 옵시디언과 같음 | 아직 다름 |
 | --- | ---: | ---: | ---: |
-| 옵시디언 공식 문법 | 218 | 199 | 19 |
+| 옵시디언 공식 문법 | 219 | 201 | 18 |
 | 옵시디언 설정에 따라 달라지는 것 | 4 | 4 | 0 |
 | 공개 사이트의 처리를 정해야 하는 것 | 34 | 29 | 5 |
 | 사이트가 더한 것 | 3 | 0 | 3 |
 | 커뮤니티 플러그인 문법 | 6 | 6 | 0 |
-| 합계 | 265 | 238 | 27 |
+| 합계 | 266 | 240 | 26 |
 
-### 아직 다른 것: 옵시디언 공식 문법 (19)
+### 아직 다른 것: 옵시디언 공식 문법 (18)
 
 | 번호 | 갈래 | 문법 | 지금 사이트에서는 |
 | --- | --- | --- | --- |
@@ -1138,7 +1138,6 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | [e51](../../fixtures/vault/Syntax/e51.md) | 임베드 | 이름 뒤에 막대가 붙은 노트 임베드 \!\[\[노트\|글\]\] (도움말 밖) | 노트를 가져오지 않고 `노트\|글`이 글자로 나옵니다. 빌드가 알리지 않습니다. |
 | [g17](../../fixtures/vault/Syntax/g17.md) | 인용·콜아웃 | 모르는 종류의 모양은 note | 콜아웃은 되지만 note의 색이 아니라 사이트의 기본 모양(회색)으로 나옵니다. 스타일(`callouts.css`)이 그렇게 정해 두었습니다. |
 | [h05](../../fixtures/vault/Syntax/h05.md) | 목록 | 다른 글자로 표시한 할 일 \[?\] \[\-\] | 체크박스가 되지 않고 `[?]`, `[-]` 글자 그대로 나옵니다. |
-| [k04](../../fixtures/vault/Syntax/k04.md) | 각주 | 인라인 각주 \^\[글\] | 각주가 되지 않고 `^[글]` 글자 그대로 나옵니다. |
 | [n04](../../fixtures/vault/Syntax/n04.md) | 수식 | \\label 과 \\eqref \(MathJax 기능\) | `\label`, `\eqref`가 빨간 글자로 보입니다. |
 | [n05](../../fixtures/vault/Syntax/n05.md) | 수식 | 화학식 \\ce \(mhchem\) | `\ce`가 빨간 글자로 보입니다. |
 | [n18](../../fixtures/vault/Syntax/n18.md) | 수식 | 표시 이름 \[\[노트\|이름\]\] 안의 \$ 는 글자 (도움말 밖) | 표시 이름 안의 `$…$`가 수식으로 조판됩니다. |
@@ -1164,7 +1163,7 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | [t01](../../fixtures/vault/Syntax/t01.md) | 사이트 확장 | "용어 / : 뜻" 은 옵시디언에서 그냥 글 | 정의 목록(`<dl>`)으로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 | [t02](../../fixtures/vault/Syntax/t02.md) | 사이트 확장 | \*\[약어\]: 풀이 는 옵시디언에서 그냥 글 | 약어 풀이(`<abbr>`)로 나옵니다. 사이트가 일부러 더한 동작입니다. |
 
-### 옵시디언과 같은 것 (238)
+### 옵시디언과 같은 것 (240)
 
 | 갈래 | 문법 |
 | --- | --- |
@@ -1178,7 +1177,7 @@ Obsidian 앱에서 대조해 보니 검사가 틀렸으면 검사를 고칩니�
 | 목록 (5) | [h01](../../fixtures/vault/Syntax/h01.md) 글머리 \-, \*, \+<br>[h02](../../fixtures/vault/Syntax/h02.md) 번호 1\. 과 1\)<br>[h03](../../fixtures/vault/Syntax/h03.md) 겹친 목록<br>[h04](../../fixtures/vault/Syntax/h04.md) 할 일 \[ \] 와 \[x\]<br>[h06](../../fixtures/vault/Syntax/h06.md) 겹친 할 일 |
 | 가로줄 (1) | [i01](../../fixtures/vault/Syntax/i01.md) \*\*\*, \-\-\-, \_\_\_, \* \* \* |
 | 코드 (11) | [j01](../../fixtures/vault/Syntax/j01.md) 인라인 코드<br>[j02](../../fixtures/vault/Syntax/j02.md) 백틱이 든 인라인 코드<br>[j03](../../fixtures/vault/Syntax/j03.md) 언어를 적은 코드 블록<br>[j04](../../fixtures/vault/Syntax/j04.md) \~\~\~ 코드 블록<br>[j05](../../fixtures/vault/Syntax/j05.md) 들여쓴 코드 블록<br>[j06](../../fixtures/vault/Syntax/j06.md) 백틱 4개 안의 백틱 3개<br>[j07](../../fixtures/vault/Syntax/j07.md) 모르는 언어 이름<br>[j08](../../fixtures/vault/Syntax/j08.md) 인라인 코드 안의 \=\=, %%, \^id 는 그대로<br>[j09](../../fixtures/vault/Syntax/j09.md) \`\`\` 안의 \=\=, %% 는 그대로<br>[j10](../../fixtures/vault/Syntax/j10.md) \~\~\~ 안의 \=\=, %% 는 그대로<br>[j11](../../fixtures/vault/Syntax/j11.md) 대문자 언어 이름 |
-| 각주 (3) | [k01](../../fixtures/vault/Syntax/k01.md) 각주 \[\^1\]<br>[k02](../../fixtures/vault/Syntax/k02.md) 이름 붙인 각주 \[\^note\]<br>[k03](../../fixtures/vault/Syntax/k03.md) 여러 줄 각주 |
+| 각주 (5) | [k01](../../fixtures/vault/Syntax/k01.md) 각주 \[\^1\]<br>[k02](../../fixtures/vault/Syntax/k02.md) 이름 붙인 각주 \[\^note\]<br>[k03](../../fixtures/vault/Syntax/k03.md) 여러 줄 각주<br>[k04](../../fixtures/vault/Syntax/k04.md) 인라인 각주 \^\[글\]<br>[k05](../../fixtures/vault/Syntax/k05.md) 코드 안의 \^\[ \]는 그대로 |
 | 주석 (28) | [l01](../../fixtures/vault/Syntax/l01.md) 한 줄 안의 %%주석%%<br>[l02](../../fixtures/vault/Syntax/l02.md) 여러 줄 %% 블록<br>[l03](../../fixtures/vault/Syntax/l03.md) 줄 중간에서 시작해 다음 줄에 끝나는 주석<br>[l04](../../fixtures/vault/Syntax/l04.md) %% 뒤에 글이 붙은 여러 줄 주석<br>[l05](../../fixtures/vault/Syntax/l05.md) HTML 주석 \<\!\-\- \-\-\><br>[l06](../../fixtures/vault/Syntax/l06.md) 닫지 않은 %% 는 끝까지 숨김<br>[l07](../../fixtures/vault/Syntax/l07.md) 인용 안의 주석<br>[l08](../../fixtures/vault/Syntax/l08.md) 코드 블록이 든 주석<br>[l09](../../fixtures/vault/Syntax/l09.md) 여러 줄 HTML 주석<br>[l10](../../fixtures/vault/Syntax/l10.md) 인라인 코드 옆의 주석<br>[l11](../../fixtures/vault/Syntax/l11.md) \~\~\~ 코드 블록 안의 %% 는 그대로<br>[l12](../../fixtures/vault/Syntax/l12.md) 주석이 든 노트를 임베드 \(통째, 제목, 블록\)<br>[l13](../../fixtures/vault/Syntax/l13.md) 주석 안의 링크는 링크로 세지 않음<br>[l14](../../fixtures/vault/Syntax/l14.md) 닫지 않은 \<\!\-\- 는 끝까지 숨김<br>[l15](../../fixtures/vault/Syntax/l15.md) 백슬래시를 붙인 \\%% 는 글자<br>[l16](../../fixtures/vault/Syntax/l16.md) 인용 안에서 닫지 않은 코드 블록 뒤의 주석<br>[l17](../../fixtures/vault/Syntax/l17.md) 코드 블록 안에 인용 꼴로 적은 펜스 줄 뒤의 주석<br>[l18](../../fixtures/vault/Syntax/l18.md) 목록 항목 안의 주석<br>[l19](../../fixtures/vault/Syntax/l19.md) 줄 중간에서 열고 닫지 않은 %% \(끝까지 숨기고 경고\)<br>[l20](../../fixtures/vault/Syntax/l20.md) 줄 중간에서 연 주석을 줄 처음의 %% 로 닫음 \(끝까지 숨기고 경고\)<br>[l21](../../fixtures/vault/Syntax/l21.md) 주석 안에서 연 코드 블록이 닫는 %% 를 넘어감 \(끝까지 숨기고 경고\)<br>[l22](../../fixtures/vault/Syntax/l22.md) 닫는 %% 에 백슬래시가 붙음 \(끝까지 숨기고 경고\)<br>[l23](../../fixtures/vault/Syntax/l23.md) 여러 줄에 걸친 인라인 코드 안의 %% \(끝까지 숨기고 경고\)<br>[l24](../../fixtures/vault/Syntax/l24.md) \$ 때문에 코드인지 수식인지 갈리는 자리의 %% \(끝까지 숨기고 경고\)<br>[l25](../../fixtures/vault/Syntax/l25.md) 주석을 지우면 양쪽 글자가 붙어 생기는 %% \(끝까지 숨기고 경고\)<br>[l26](../../fixtures/vault/Syntax/l26.md) 여는 펜스 뒤의 낱말에 든 주석<br>[l27](../../fixtures/vault/Syntax/l27.md) 닫는 펜스 뒤에 탭이 붙은 코드 블록 아래의 주석<br>[l28](../../fixtures/vault/Syntax/l28.md) 표의 머리줄로도 읽히는 줄에서 \| 를 낀 코드 안의 %% \(끝까지 숨기고 경고\) |
 | 표 (5) | [m01](../../fixtures/vault/Syntax/m01.md) 기본 표<br>[m02](../../fixtures/vault/Syntax/m02.md) 정렬 :\-\- :\-\-: \-\-:<br>[m03](../../fixtures/vault/Syntax/m03.md) 표 안의 문법<br>[m04](../../fixtures/vault/Syntax/m04.md) 바깥 세로줄 없는 표<br>[m05](../../fixtures/vault/Syntax/m05.md) 표 안의 \\\| 글자 |
 | 수식 (30) | [n01](../../fixtures/vault/Syntax/n01.md) 인라인 \$ \$<br>[n02](../../fixtures/vault/Syntax/n02.md) 블록 \$\$ \$\$<br>[n03](../../fixtures/vault/Syntax/n03.md) align 환경<br>[n06](../../fixtures/vault/Syntax/n06.md) 금액의 \$ 는 수식이 아님 (도움말 밖)<br>[n07](../../fixtures/vault/Syntax/n07.md) 한 줄에 쓴 \$\$식\$\$ (도움말 밖)<br>[n08](../../fixtures/vault/Syntax/n08.md) 수식 안의 \=\= 는 형광이 아님<br>[n09](../../fixtures/vault/Syntax/n09.md) 괄호, 굵은 글씨, 물결표 옆의 금액 (도움말 밖)<br>[n10](../../fixtures/vault/Syntax/n10.md) 표의 한 칸에 적은 두 금액 (도움말 밖)<br>[n11](../../fixtures/vault/Syntax/n11.md) 역슬래시를 붙인 \\\$ 는 글자 (도움말 밖)<br>[n12](../../fixtures/vault/Syntax/n12.md) 코드 안의 \$ 는 글자<br>[n13](../../fixtures/vault/Syntax/n13.md) 글에 적은 주소 안의 \$ (도움말 밖)<br>[n14](../../fixtures/vault/Syntax/n14.md) 수식 안의 \\\$ (도움말 밖)<br>[n15](../../fixtures/vault/Syntax/n15.md) 붙여 쓴 두 수식 \$a\$\$b\$ (도움말 밖)<br>[n16](../../fixtures/vault/Syntax/n16.md) 두 줄에 걸친 \$ \$ (도움말 밖)<br>[n17](../../fixtures/vault/Syntax/n17.md) 마크다운식 링크의 글 안의 수식 (도움말 밖)<br>[n19](../../fixtures/vault/Syntax/n19.md) 블록 수식 안의 \=\=, \[\[ \]\], 목록·인용 꼴의 줄<br>[n20](../../fixtures/vault/Syntax/n20.md) 블록 수식 안의 빈 줄<br>[n21](../../fixtures/vault/Syntax/n21.md) \$\$ 두 줄에 식을 붙여 쓴 블록 (도움말 밖)<br>[n22](../../fixtures/vault/Syntax/n22.md) 여는 \$\$ 뒤에 식을 이어 쓴 블록 (도움말 밖)<br>[n23](../../fixtures/vault/Syntax/n23.md) 닫는 \$\$ 앞에 식을 이어 쓴 블록 (도움말 밖)<br>[n24](../../fixtures/vault/Syntax/n24.md) 각주에 \$\$ 를 붙여 쓴 블록 \(둘째 줄을 들여쓰지 않음\) (도움말 밖)<br>[n25](../../fixtures/vault/Syntax/n25.md) 금액 뒤에 오는 수식 (도움말 밖)<br>[n26](../../fixtures/vault/Syntax/n26.md) 글 줄 사이에 따로 쓴 \$\$식\$\$ (도움말 밖)<br>[n27](../../fixtures/vault/Syntax/n27.md) 블록 수식 안의 \\text\{\$x\$\}<br>[n30](../../fixtures/vault/Syntax/n30.md) 인용과 목록 항목 안의 블록 수식<br>[n31](../../fixtures/vault/Syntax/n31.md) 콜아웃 안의 수식<br>[n32](../../fixtures/vault/Syntax/n32.md) 형광, 굵게, 기울임 안의 수식<br>[n33](../../fixtures/vault/Syntax/n33.md) 제목 안의 수식<br>[n34](../../fixtures/vault/Syntax/n34.md) 뒤에 아무것도 없는 \$\$ 한 줄은 글자 (도움말 밖)<br>[n35](../../fixtures/vault/Syntax/n35.md) 줄 가운데에서 열고 닫지 않은 \$\$ 는 글자 (도움말 밖) |

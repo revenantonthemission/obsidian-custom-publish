@@ -182,7 +182,9 @@ struct MarkerRecognition {
 ///
 /// Handles: frontmatter stripping, image embed conversion, transclusion inlining,
 /// wikilink conversion, and diagram rendering (D2, Typst, Mermaid).
-/// Leaves footnotes and callouts as written: the site's renderer reads them.
+/// Leaves callouts and footnotes with a label as written: the site's renderer
+/// reads them. A footnote written in a sentence (`^[…]`) becomes one with a
+/// label (`inline_notes.rs`).
 pub fn transform_content(index: &VaultIndex, post_idx: usize) -> String {
     transform_content_with_assets(index, post_idx, None).0
 }
@@ -274,6 +276,13 @@ pub fn transform_note(
     let mut images = embeds.images;
     images.sort();
     images.dedup();
+    // A footnote written in a sentence (`^[…]`) becomes a reference with a
+    // label and a definition behind the last line: the only form of a
+    // footnote the site's Markdown reader knows. Over the note and what it
+    // embeds, so one page counts its labels once. Before the links: the
+    // brackets of `^[[[노트]] 를 보세요]` are the footnote's first, and the
+    // passes below then read the definition like any other line.
+    let content = crate::inline_notes::as_labelled(&content);
     let content = convert_wikilinks(&content, index, post_idx, kinds, &mask);
     let content = convert_markdown_links(&content, index, post_idx, kinds, &mask);
     let content = if is_hub {

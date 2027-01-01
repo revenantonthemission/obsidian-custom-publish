@@ -5,6 +5,7 @@ pub mod code;
 pub mod comments;
 pub mod d2;
 pub mod hub_dates;
+pub(crate) mod inline_notes;
 pub(crate) mod layout;
 pub mod linker;
 pub(crate) mod links;

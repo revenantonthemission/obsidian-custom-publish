@@ -1747,10 +1747,18 @@ export const rows = Object.freeze([
     family: '각주',
     name: '인라인 각주 ^[글]',
     kind: 'core',
-    status: 'gap',
-    today: '각주가 되지 않고 `^[글]` 글자 그대로 나옵니다.',
+    status: 'same',
     html: [/<sup>/, /인라인 각주 내용/],
     noHtml: [/\^\[인라인 각주 내용\]/],
+  },
+  {
+    id: 'k05',
+    family: '각주',
+    name: '코드 안의 ^[ ]는 그대로',
+    kind: 'core',
+    status: 'same',
+    html: [/<code>배열\^\[0\]<\/code>/, /<pre[^>]*>[\s\S]*값\^\[1\]/],
+    noHtml: [/<sup>/, /footnote/],
   },
 
   // ── 주석
