@@ -73,10 +73,12 @@ export const KINDS = Object.freeze({
 
 /**
  * What an expectation rests on where Obsidian's help does not state it, and
- * the label the document shows for each. None of it was checked in the app.
+ * the label the document shows for each. Only `seen` was checked in the app:
+ * the owner looked at the row's own line there.
  * The document says which pages stand behind each of them ("수식").
  */
 export const GROUNDS = Object.freeze({
+  seen: '소유자가 앱에서 본 동작',
   stated: '포럼에 적힌 규칙',
   port: '다른 구현의 설명',
   report: '사용자 보고',
@@ -2461,7 +2463,7 @@ export const rows = Object.freeze([
     name: '줄 가운데에 쓴 $$식$$',
     kind: 'core',
     status: 'same',
-    restsOn: ['known'],
+    restsOn: ['seen'],
     // Set apart, between the words of its line and inside their paragraph.
     html: [/<p>앞 글 <span class="katex-display">[\s\S]*<\/span> 뒤 글<\/p>/],
     noHtml: [/katex-error/],
