@@ -194,7 +194,7 @@ test.describe('hub and tag pages (W6, W7)', () => {
 test.describe('not found (W11)', () => {
   test.use({ viewport: viewportFor(1024) });
 
-  test('names the problem, offers search and home as 44 px capsules, and lists recent posts', async ({
+  test('names the problem, offers search, tags and home as 44 px capsules, and lists recent posts', async ({
     page,
   }) => {
     await gotoSettled(page, '/404');
@@ -205,6 +205,10 @@ test.describe('not found (W11)', () => {
     await expect(page.getByText('주소가 바뀌었을 수 있습니다.')).toBeVisible();
     const search = page.getByRole('button', { name: '사이트 검색' });
     await expect(search).toHaveCSS('background-color', LIGHT.tintFill);
+    await expect(page.getByRole('link', { name: '태그 보기' })).toHaveAttribute(
+      'href',
+      '/writing/tags'
+    );
     await expect(page.getByRole('link', { name: '홈으로' })).toHaveAttribute('href', '/');
     expect(
       undersized(await measureTargets(page, '.not-found-actions :is(a, button)'), TARGET)
