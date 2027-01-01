@@ -7,6 +7,11 @@ import remarkAbbr from '@richardtowers/remark-abbr';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
+// Chemistry notation, `\ce{H2O}` and `\pu{25 kJ/mol}` (mhchem). Obsidian's
+// math sets it without anything loaded in the note. The import adds the two
+// commands to the one KaTeX that rehypeKatex draws with, so the body of a
+// note and the captions both get them.
+import 'katex/contrib/mhchem';
 import rehypeParse from 'rehype-parse';
 import rehypeRaw from 'rehype-raw';
 import rehypeShiki from '@shikijs/rehype';
@@ -24,6 +29,7 @@ import { rehypeAllowedHtml, removedHtml } from './html-allowlist';
 import { assetImageSize } from './image-size';
 import { rehypeImageSizeSyntax } from './image-size-syntax';
 import { textWithLineBreaks } from './line-breaks';
+import { remarkMathApart } from './math-apart';
 import { remarkTaskMarks } from './task-marks';
 // Xcode-style code colors (design-system-mapping.md "Code Highlighting"; R-01):
 // every syntax color reaches 4.5:1 on the code panel token --c-code-bg
@@ -416,6 +422,10 @@ function createProcessor(homeSections: boolean) {
       // (`preprocessor/src/math.rs`), so a single `$` here is a character: an
       // amount of money, an address, a shell variable.
       .use(remarkMath, { singleDollarTextMath: false })
+      // `$$$x$$$` inside a line: display math that the note wrote between
+      // words. It is set apart from them, inside their paragraph
+      // (math-apart.ts).
+      .use(remarkMathApart)
       .use(remarkRehype, {
         allowDangerousHtml: true,
         // Korean names for the GFM footnote section and its back-references,

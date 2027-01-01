@@ -1278,11 +1278,11 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '이름 뒤에 막대가 붙은 노트 임베드 ![[노트|글]]',
     kind: 'core',
-    status: 'gap',
-    restsOn: ['known'],
-    today: '노트를 가져오지 않고 `노트|글`이 글자로 나옵니다. 빌드가 알리지 않습니다.',
+    status: 'same',
+    restsOn: ['report'],
     html: [/대상 노트의 첫 문단/],
-    noHtml: [/Target Note\|/],
+    // The words behind the bar name nothing and are not shown.
+    noHtml: [/Target Note\|/, /다른 이름/],
   },
 
   // ── 블록 ID
@@ -2176,9 +2176,10 @@ export const rows = Object.freeze([
     family: '수식',
     name: '화학식 \\ce (mhchem)',
     kind: 'core',
-    status: 'gap',
-    today: '`\\ce`가 빨간 글자로 보입니다.',
-    html: [/katex/],
+    status: 'same',
+    restsOn: ['report'],
+    // The formula is set, and keeps its TeX beside what is drawn.
+    html: [/class="katex"/, /\\ce\{H2O\}/],
     noHtml: [/katex-error/, /color:#cc0000/],
   },
   {
@@ -2443,11 +2444,12 @@ export const rows = Object.freeze([
     family: '수식',
     name: '줄 가운데에 쓴 $$식$$',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['known'],
-    today: '문장 안 수식으로 나옵니다. 가운데에 따로 놓이지 않습니다.',
-    html: [/katex-display/],
+    // Set apart, between the words of its line and inside their paragraph.
+    html: [/<p>앞 글 <span class="katex-display">[\s\S]*<\/span> 뒤 글<\/p>/],
     noHtml: [/katex-error/],
+    noText: [/\$/],
   },
   {
     id: 'n29',
