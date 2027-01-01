@@ -2176,9 +2176,10 @@ export const rows = Object.freeze([
     family: '수식',
     name: '화학식 \\ce (mhchem)',
     kind: 'core',
-    status: 'gap',
-    today: '`\\ce`가 빨간 글자로 보입니다.',
-    html: [/katex/],
+    status: 'same',
+    restsOn: ['report'],
+    // The formula is set, and keeps its TeX beside what is drawn.
+    html: [/class="katex"/, /\\ce\{H2O\}/],
     noHtml: [/katex-error/, /color:#cc0000/],
   },
   {

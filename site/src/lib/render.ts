@@ -7,6 +7,11 @@ import remarkAbbr from '@richardtowers/remark-abbr';
 import remarkCjkFriendly from 'remark-cjk-friendly';
 import remarkRehype from 'remark-rehype';
 import rehypeKatex from 'rehype-katex';
+// Chemistry notation, `\ce{H2O}` and `\pu{25 kJ/mol}` (mhchem). Obsidian's
+// math sets it without anything loaded in the note. The import adds the two
+// commands to the one KaTeX that rehypeKatex draws with, so the body of a
+// note and the captions both get them.
+import 'katex/contrib/mhchem';
 import rehypeParse from 'rehype-parse';
 import rehypeRaw from 'rehype-raw';
 import rehypeShiki from '@shikijs/rehype';
