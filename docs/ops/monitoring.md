@@ -281,16 +281,21 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 2. 검사 `publish`: Period 1 day, Grace Time 2 hours.
 3. 검사 `watch`: Period 12 hours, Grace Time 12 hours.
 4. 알림 받을 곳을 확인합니다. 기본은 계정 메일입니다. Slack으로도 받으려면 Integrations에서 Slack을 더합니다.
-5. `publish`의 핑 주소를 복사한 뒤 Mac에서:
+5. `publish`의 핑 주소를 복사한 뒤 Mac에서 주소를 파일에 넣습니다. 한 번만 실행합니다. 마지막 줄이 클립보드를 비우므로, 다시 실행하면 빈 내용이 주소를 덮습니다.
 
    ```zsh
    mkdir -p ~/.config/obsidian-blog && chmod 700 ~/.config/obsidian-blog
    (umask 077; pbpaste > ~/.config/obsidian-blog/publish-heartbeat.url)
    pbcopy < /dev/null
+   ```
+
+6. 저장소 폴더로 옮긴 뒤(`cd`) 신호를 한 번 보냅니다. 다른 폴더에서는 `No such file or directory`로 실패합니다. 이 줄은 몇 번을 실행해도 됩니다.
+
+   ```zsh
    HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash ops/watch/ping-heartbeat.sh ok
    ```
 
-   `heartbeat: sent (ok)`가 나오고 Healthchecks의 `publish`가 초록으로 바뀌면 됩니다. 주소를 터미널에 직접 치지 않는 것은 셸 기록에 남기지 않기 위해서입니다.
+   `heartbeat: sent (ok)`가 나오고 Healthchecks의 `publish`가 초록으로 바뀌면 됩니다. `not configured, skipped`이면 파일이 비었거나 없는 것이고, `not https, skipped`이면 다른 것이 복사된 것입니다. 둘 다 주소를 다시 복사해 5번부터 합니다. 주소를 터미널에 직접 치지 않는 것은 셸 기록에 남기지 않기 위해서입니다.
 
 ### 2. GitHub 환경 `watch`
 
@@ -350,7 +355,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | # | 상황 | 만드는 법 | 통과 기준 | 되돌리는 법 |
 | --- | --- | --- | --- | --- |
 | 1 | 서버 중단 | `launchctl bootout gui/$UID/dev.rvnnt.blog` | 10분 안에 Slack 알림 | `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.rvnnt.blog.plist` |
-| 2 | 발행 실패 신호 | `HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash ops/watch/ping-heartbeat.sh fail` | 몇 분 안에 하트비트 알림 | 같은 명령을 `ok`로 |
+| 2 | 발행 실패 신호 | `HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash ops/watch/ping-heartbeat.sh fail` (저장소 폴더에서) | 몇 분 안에 하트비트 알림 | 같은 명령을 `ok`로 |
 | 3 | 감시자 실패 | Actions → watch → Run workflow를 서버가 내려간 동안(1번 중에) 실행 | 감시자가 `down`으로 끝나고 하트비트 알림 | 1번을 되돌린 뒤 다시 실행해 `fresh` 확인 |
 | 4 | 로그인 없는 재시작 | Mac을 재시작하고 로그인하지 않음 | 10분 안에 Slack 알림. 로그인한 뒤 사이트가 다시 열리기까지 걸린 시간을 적음 | 로그인 |
 
