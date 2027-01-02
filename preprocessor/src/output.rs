@@ -5,6 +5,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::catalog::PublicationCatalog;
+use crate::gaps::{Census, Count};
 use crate::linker::resolve_links;
 use crate::nav_tree::build_nav_tree;
 use crate::preview::build_previews;
@@ -86,8 +87,8 @@ pub const RUN_REPORT_FILE: &str = "run-report.json";
 /// The site never reads it and it is not published. The publish path reads
 /// it after the deploy and copies the counts into the publish record
 /// (`site/scripts/post-deploy-check.mjs`), which leaves the machine: so the
-/// report holds numbers and the fixed names of warning kinds, and no note
-/// name, path or text.
+/// report holds numbers, the fixed names of warning kinds and the rows of
+/// the syntax contract, and no note name, path or text.
 #[derive(Debug, Serialize)]
 struct RunReport<'a> {
     /// Format number. It goes up when a field changes its meaning.
@@ -95,13 +96,22 @@ struct RunReport<'a> {
     /// How many warnings of each kind the run gave, by the name of the kind
     /// (`warnings::Kind::name`). Every kind is listed, also with 0.
     warnings: &'a BTreeMap<&'static str, usize>,
+    /// In how many notes and places each notation stands that the site
+    /// draws differently from Obsidian, by its row of the syntax contract
+    /// (`gaps::Census::by_row`). Every counted row is listed, also with 0.
+    /// The publish record does not take this field.
+    syntax_gaps: BTreeMap<&'static str, Count>,
 }
 
 /// The run report as it is written to `run-report.json`.
-pub fn run_report_json(warnings: &BTreeMap<&'static str, usize>) -> serde_json::Result<String> {
+pub fn run_report_json(
+    warnings: &BTreeMap<&'static str, usize>,
+    syntax_gaps: &Census,
+) -> serde_json::Result<String> {
     serde_json::to_string_pretty(&RunReport {
         schema: 1,
         warnings,
+        syntax_gaps: syntax_gaps.by_row(),
     })
 }
 
@@ -110,9 +120,13 @@ pub fn run_report_json(warnings: &BTreeMap<&'static str, usize>) -> serde_json::
 /// began to write leaves no report; one that stops before that leaves the
 /// earlier output and its report as they were. A report that cannot be
 /// written fails the run like any other output file (PUB007).
-pub fn write_run_report(output_dir: &Path, warnings: &BTreeMap<&'static str, usize>) -> Result<()> {
+pub fn write_run_report(
+    output_dir: &Path,
+    warnings: &BTreeMap<&'static str, usize>,
+    syntax_gaps: &Census,
+) -> Result<()> {
     let path = output_dir.join(RUN_REPORT_FILE);
-    let json = run_report_json(warnings).map_err(|e| pub007(&path, e))?;
+    let json = run_report_json(warnings, syntax_gaps).map_err(|e| pub007(&path, e))?;
     fs::write(&path, json).map_err(|e| pub007(&path, e))
 }
 

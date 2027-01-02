@@ -4,6 +4,7 @@ import BackLink from '../../components/writing/BackLink.astro';
 import GraphView from '../../islands/GraphView.tsx';
 import GraphList from '../../components/GraphList.astro';
 import { getGraph } from '../../lib/data';
+import { graphPath } from '../../lib/tag-urls.mjs';
 import '../../styles/segmented.css';
 import '../../styles/grouped.css';
 import '../../styles/graph.css';
@@ -19,7 +20,7 @@ import '../../styles/graph.css';
 const graphData = getGraph();
 ---
 
-<BaseLayout title="Graph">
+<BaseLayout title="Graph" canonicalUrl={graphPath()}>
   <BackLink />
   <header class="graph-header">
     <h1>그래프</h1>

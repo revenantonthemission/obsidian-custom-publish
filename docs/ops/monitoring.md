@@ -20,22 +20,23 @@ Mac 안에서 도는 지표와 로그, 기존 알림 규칙은 [observability-se
 | 기록 | `/build.json` | 발행할 때 Mac이 씀 | 그 자체로는 아무것도 잡지 않음. 아래 겹들이 읽는 근거 | | |
 | 프로브 | HTTP 검사 | Grafana Cloud Synthetic Monitoring (Mac 밖) | 사이트가 안 열림: 서버 중단, 터널 끊김, Mac 꺼짐, 로그인 전 재시작 | 10분 이내 | Grafana의 Slack 연락처 |
 | 발행 하트비트 | 발행과 점검이 끝날 때마다 보내는 신호 | Jenkins가 보내고, 하트비트 서비스가 침묵을 셈 | 발행이 26시간 동안 한 번도 성공하지 못함 | 26시간 | 하트비트 서비스의 알림(메일, 원하면 Slack) |
-| 감시자 | `ops/watch/check-published-build.mjs` | GitHub Actions, 6시간마다 | 사이트는 열리지만 빌드가 오래됨, `/build.json`이 없음, 다른 브랜치의 빌드가 올라감 | 최대 6시간 뒤 실행에서 | 감시자 하트비트로 전달 |
-| 감시자 하트비트 | 감시자가 실행마다 보내는 신호 | 하트비트 서비스 | 감시자가 실패를 보고함, 또는 감시자 자체가 멈춤 | 실패는 즉시, 침묵은 9시간 | 하트비트 서비스의 알림 |
+| 감시자 | `ops/watch/check-published-build.mjs` | GitHub Actions, 6시간마다 | 사이트는 열리지만 빌드가 오래됨, `/build.json`이 없음, 다른 브랜치의 빌드가 올라감 | 다음 실행에서. 예약은 6시간마다이지만 GitHub가 건너뛰면 더 늦음 | 감시자 하트비트로 전달 |
+| 감시자 하트비트 | 감시자가 실행마다 보내는 신호 | 하트비트 서비스 | 감시자가 실패를 보고함, 또는 감시자 자체가 멈춤 | 실패는 즉시, 침묵은 24시간 | 하트비트 서비스의 알림 |
 
 세 서비스(Grafana Cloud, 하트비트 서비스, GitHub)가 서로 다른 곳에서 돕니다. 하나가 멈춰도 나머지가 남고, 어느 것도 Mac 위에 있지 않습니다.
 
 계획에서 고른 하트비트 서비스는 Healthchecks.io입니다. 스크립트는 주소 하나만 받으므로 같은 방식(`주소`로 성공, `주소/fail`로 실패)을 쓰는 다른 서비스로 바꿀 수 있습니다.
 
-### 상태 (2026-12-25)
+### 상태 (2027-01-02)
 
 | 항목 | 상태 |
 | --- | --- |
 | `/build.json`을 쓰는 스크립트와 발행 경로의 호출 | 저장소에 있음. 야간 발행에서 쓰이는 것을 확인함(2026-12-27) |
-| 감시자 스크립트와 예약 워크플로 | 저장소에 있음. 예약 실행은 이 파일이 `main`에 올라간 뒤부터 |
-| 프로브, 하트비트 두 개, 알림 규칙 변경 | 소유자가 계정에서 설정. 아래 "소유자가 설정할 것" |
-| 경보 훈련 | 설정이 끝난 뒤 한 번. 아래 "경보 훈련" |
-| 발행의 경고를 세어 발행 기록에 싣는 코드 (2026-12-26) | 저장소에 있음. 병합 뒤 첫 야간 발행에서 확인. 알림 규칙은 소유자가 더함. 아래 "발행의 경고" |
+| 감시자 스크립트와 예약 워크플로 | `main`에서 예약으로 돎(2027-01-01부터) |
+| 하트비트 두 개와 GitHub 환경 `watch` | 소유자가 설정함(2027-01-02). 둘 다 신호가 나간 것을 실행 기록에서 봄 |
+| 프로브, 알림 규칙 변경 | 소유자가 설정함(2027-01-02) |
+| 경보 훈련 | 네 가지 모두 통과(2027-01-02). [기록](drills/2027-01-02.md) |
+| 발행의 경고를 세어 발행 기록에 싣는 코드 (2026-12-26) | 저장소에 있음. 병합 뒤 첫 야간 발행에서 확인. 알림 규칙은 소유자가 더함(2027-01-02). 아래 "발행의 경고" |
 | Mac의 디스크 여유 경보, Jenkins 프로세스 로그 회전 | 열려 있음. 아래 "남은 일" |
 
 ## `/build.json`
@@ -103,10 +104,10 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 `.github/workflows/watch.yml`이 6시간마다(UTC 00:17, 06:17, 12:17, 18:17) 감시자를 돌리고 결과를 감시자 하트비트에 알립니다.
 
 - GitHub는 기본 브랜치(`main`)에 있는 워크플로 파일만 예약 실행합니다. `develop`에 병합한 것만으로는 돌지 않습니다.
-- 정각을 피한 것은 GitHub가 정각에 몰린 예약 실행을 늦추거나 빠뜨리기 때문입니다. 그래도 수십 분 늦을 수 있어, 감시자 하트비트의 유예를 3시간으로 둡니다.
+- 정각을 피한 것은 GitHub가 정각에 몰린 예약 실행을 늦추거나 빠뜨리기 때문입니다. 그래도 늦거나 빠집니다. `main`에 올라간 뒤(2027-01-01 00:40 UTC) 2027-01-01 21:11 UTC까지 예약 시각이 세 번(06:17, 12:17, 18:17) 지났는데, 실행은 14:55 UTC에 한 번뿐이었습니다. 그래서 감시자 하트비트는 주기와 유예를 12시간씩으로 둡니다. 전에 적어 둔 6시간과 3시간이면 GitHub가 한 번 건너뛸 때마다 잘못된 경보가 울립니다. 늘려도 사이트가 내려간 것(프로브)과 발행이 멈춘 것(발행 하트비트)을 아는 시간은 그대로입니다. 나쁜 상태를 본 감시자는 그 실행에서 바로 `fail`을 보내므로 이 경보도 유예를 기다리지 않습니다. 늦어지는 것은 감시자 자신이 멈춘 것을 아는 시간이고, 하루입니다.
 - 공개 저장소에서 60일 동안 활동이 없으면 GitHub가 예약 워크플로를 끕니다. 이때는 감시자 하트비트가 침묵을 알립니다. Actions 화면의 watch 워크플로에서 **Enable workflow**를 누르면 다시 돕니다.
 - 감시자 파일을 고치는 PR에서는 한 번 돌려 보고 결과만 적습니다(`dry-run` 작업). 판정하지 않고, 비밀도 쓰지 않습니다.
-- 운영 빌드 대상을 `main`으로 바꾼 뒤에는 워크플로의 `WATCH_EXPECT_REF`를 `main`으로 고칩니다. 그때부터 `develop`의 빌드가 운영에 올라가면 감시자가 실패합니다.
+- 워크플로의 `WATCH_EXPECT_REF`는 `main`입니다. 다른 브랜치의 빌드가 운영에 올라가 있으면 감시자가 `wrong-ref`로 실패합니다. 이 값은 `main`에 올라간 뒤부터 쓰이므로, 처음 올린 날에는 Jenkins 작업의 브랜치도 함께 바꿉니다([promotion.md](promotion.md)의 "처음 한 번").
 
 ## 하트비트
 
@@ -115,7 +116,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | 하트비트 | 보내는 쪽 | 주소가 있는 곳 | 기대 주기 / 유예 |
 | --- | --- | --- | --- |
 | 발행 | `Jenkinsfile` Deploy 단계의 마지막 줄. 배포 후 점검이 통과한 뒤에만 | Mac의 `~/.config/obsidian-blog/publish-heartbeat.url` (권한 600, 첫 줄) | 1일 / 2시간 |
-| 감시자 | `watch.yml`의 마지막 단계 | GitHub 환경 `watch`의 비밀 `WATCH_HEARTBEAT_URL` | 6시간 / 3시간 |
+| 감시자 | `watch.yml`의 마지막 단계 | GitHub 환경 `watch`의 비밀 `WATCH_HEARTBEAT_URL` | 12시간 / 12시간 |
 
 - 주소가 없으면 스크립트는 "not configured, skipped"라고 쓰고 0으로 끝납니다. 그래서 설정 전에도 발행과 감시자가 그대로 돕니다.
 - 하트비트 서비스에 닿지 못해도 0으로 끝납니다. 감시가 발행을 막지 않게 하기 위해서입니다.
@@ -149,9 +150,15 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
     "hidden-rest": 2,
     "plugin-syntax": 1,
     "source": 0
+  },
+  "syntax_gaps": {
+    "d18": { "notes": 0, "places": 0 },
+    "r01": { "notes": 12, "places": 40 }
   }
 }
 ```
+
+`syntax_gaps`는 사이트가 Obsidian과 다르게 그리는 문법이 글 몇 편, 몇 곳에 쓰였는지입니다(위 예시는 열일곱 줄 가운데 둘만 적었습니다). 고칠 순서를 정하려는 수이고 경고가 아닙니다. 배포 후 점검은 이 칸을 읽지 않으므로 발행 기록에 실리지 않습니다. 자세한 것은 [문법 계약 문서](../authoring/obsidian-syntax.md)의 "실제 글에서 쓰는 수"에 있습니다.
 
 발행 기록의 줄은 이렇게 생겼습니다.
 
@@ -273,18 +280,23 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 
 1. 계정을 만들고 2단계 인증을 켭니다. 무료 플랜은 검사 20개까지입니다.
 2. 검사 `publish`: Period 1 day, Grace Time 2 hours.
-3. 검사 `watch`: Period 6 hours, Grace Time 3 hours.
+3. 검사 `watch`: Period 12 hours, Grace Time 12 hours.
 4. 알림 받을 곳을 확인합니다. 기본은 계정 메일입니다. Slack으로도 받으려면 Integrations에서 Slack을 더합니다.
-5. `publish`의 핑 주소를 복사한 뒤 Mac에서:
+5. `publish`의 핑 주소를 복사한 뒤 Mac에서 주소를 파일에 넣습니다. 한 번만 실행합니다. 마지막 줄이 클립보드를 비우므로, 다시 실행하면 빈 내용이 주소를 덮습니다.
 
    ```zsh
    mkdir -p ~/.config/obsidian-blog && chmod 700 ~/.config/obsidian-blog
    (umask 077; pbpaste > ~/.config/obsidian-blog/publish-heartbeat.url)
    pbcopy < /dev/null
-   HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash ops/watch/ping-heartbeat.sh ok
    ```
 
-   `heartbeat: sent (ok)`가 나오고 Healthchecks의 `publish`가 초록으로 바뀌면 됩니다. 주소를 터미널에 직접 치지 않는 것은 셸 기록에 남기지 않기 위해서입니다.
+6. 저장소 폴더로 옮긴 뒤(`cd`) 신호를 한 번 보냅니다. 스크립트를 최신 `develop`에서 읽어 실행하므로, 그 폴더의 사본이 오래되어 스크립트가 없어도 됩니다. 사본의 파일은 바뀌지 않습니다. 이 줄은 몇 번을 실행해도 됩니다.
+
+   ```zsh
+   git fetch origin develop && git show FETCH_HEAD:ops/watch/ping-heartbeat.sh | HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash -s ok
+   ```
+
+   `heartbeat: sent (ok)`가 나오고 Healthchecks의 `publish`가 초록으로 바뀌면 됩니다. `not configured, skipped`이면 파일이 비었거나 없는 것이고, `not https, skipped`이면 다른 것이 복사된 것입니다. 둘 다 주소를 다시 복사해 5번부터 합니다. 주소를 터미널에 직접 치지 않는 것은 셸 기록에 남기지 않기 위해서입니다.
 
 ### 2. GitHub 환경 `watch`
 
@@ -301,7 +313,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 2. 대상은 `https://rvnnt.dev/build.json`(이 파일이 발행되기 전에는 `https://rvnnt.dev/`), 주기 2분, 프로브 위치 2곳(가까운 곳 하나, 먼 곳 하나).
 3. 성공 조건: 상태 200. `/build.json`을 볼 때는 본문이 `"schema":\s*1`과 맞는지도 넣습니다.
 4. 검사별 알림(Per-check alerts)에서 **Failed checks**를 켭니다: 5분 안에 3번 실패. 인증서 만료(TLS certificate expiration) 14일도 켭니다.
-5. 알림이 기존 Slack 연락처로 가는지 검사의 **Notify** 줄에서 확인합니다.
+5. 알림이 기존 Slack 연락처로 가는지 검사의 **Notify** 줄에서 확인합니다. 프로브의 알림은 다른 규칙처럼 연락처를 직접 고르지 않고 알림 정책(Notification policies)을 따릅니다. Slack이 아니면 Alerting → Notification configuration → Notification policies에서 `namespace = synthetic_monitoring` 조건의 정책을 만들거나 고쳐 Slack 연락처를 고릅니다. 첫 훈련(2027-01-02)에서는 이메일로 갔습니다.
 
 무료 플랜의 한도는 한 달 API 검사 100,000회입니다. 위 설정은 2곳 × (43,200분 ÷ 2분) = 43,200회를 씁니다. HTTP 검사는 페이지의 스크립트를 실행하지 않으므로 방문 집계에 잡히지 않습니다.
 
@@ -315,6 +327,8 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | 발행 확인 기록 없음 (새 규칙) | Loki | `sum(count_over_time({job="obsidian-blog-checks"} [26h]))` | `IS BELOW 1` | **Alerting** |
 
 두 번째 규칙은 값이 있으면 언제나 정상이고, 26시간 동안 점검 기록이 한 줄도 없을 때만 "데이터 없음"으로 울립니다. 발행 하트비트와 같은 것을 다른 서비스에서 한 번 더 보는 규칙입니다. A1, A2는 Alloy를 다시 시작하면 다음 발행까지 값이 비므로 지금처럼 Normal로 둡니다.
+
+새 규칙의 "데이터 없음"은 고르지 않으면 No Data이고, 조회 결과가 비면 `DatasourceNoData`라는 이름의 알림이 옵니다. 어느 규칙인지는 알림의 `rulename`에 있습니다. 위의 두 규칙과 5번의 규칙은 표와 아래에 적은 값으로 바꿔 둡니다.
 
 ### 5. 알림 규칙: 숨긴 글 경고
 
@@ -344,7 +358,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | # | 상황 | 만드는 법 | 통과 기준 | 되돌리는 법 |
 | --- | --- | --- | --- | --- |
 | 1 | 서버 중단 | `launchctl bootout gui/$UID/dev.rvnnt.blog` | 10분 안에 Slack 알림 | `launchctl bootstrap gui/$UID ~/Library/LaunchAgents/dev.rvnnt.blog.plist` |
-| 2 | 발행 실패 신호 | `HEARTBEAT_URL_FILE=~/.config/obsidian-blog/publish-heartbeat.url bash ops/watch/ping-heartbeat.sh fail` | 몇 분 안에 하트비트 알림 | 같은 명령을 `ok`로 |
+| 2 | 발행 실패 신호 | "하트비트 두 개"의 6번 명령에서 맨 끝의 `ok`를 `fail`로 바꿔 실행 | 몇 분 안에 하트비트 알림 | 같은 명령을 `ok`로 |
 | 3 | 감시자 실패 | Actions → watch → Run workflow를 서버가 내려간 동안(1번 중에) 실행 | 감시자가 `down`으로 끝나고 하트비트 알림 | 1번을 되돌린 뒤 다시 실행해 `fresh` 확인 |
 | 4 | 로그인 없는 재시작 | Mac을 재시작하고 로그인하지 않음 | 10분 안에 Slack 알림. 로그인한 뒤 사이트가 다시 열리기까지 걸린 시간을 적음 | 로그인 |
 
@@ -371,10 +385,12 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | 감시자가 실제 사이트를 읽는가 | 2026-12-25 17:26 KST에 클라우드 컨테이너에서 한 번 실행: 첫 화면 200, `/build.json` 404, 판정 `missing`(아직 발행 전이라 맞는 결과) |
 | GitHub 러너에서도 읽히는가 | 이 변경의 PR에서 `dry-run` 작업으로 확인 |
 | Jenkins에서 `/build.json`이 쓰이는가 | 확인함. 2026-12-27 야간 발행 뒤 사이트 밖(클라우드 컨테이너)에서 읽으니 200, 형식 번호 1, `ref`는 `develop`, 커밋은 그날 `develop`의 머리였습니다. 감시자를 읽기만 하는 방식으로 돌린 판정은 `fresh`였습니다. |
-| 환경의 브랜치 제한이 `deployment: false`에서도 지켜지는가 | 미확인. 환경을 만든 뒤 `main`이 아닌 브랜치에서 watch를 실행해 거부되는지 한 번 봅니다. |
-| 프로브, 하트비트, 알림 규칙 | 소유자 설정 뒤 경보 훈련에서 확인 |
+| 감시자가 예약대로 도는가 | 돌지만 드문드문합니다. 2027-01-01 14:55 UTC에 첫 예약 실행이 `main`에서 돌았고 판정은 `fresh`였습니다(하트비트는 아직 설정되지 않아 보내지 않음). 그 앞뒤의 예약 시각 둘에는 2027-01-01 21:11 UTC까지 실행이 없었습니다. 하루도 안 되는 동안 본 것이라, 더 쌓이면 다시 읽습니다 |
+| 환경의 브랜치 제한이 `deployment: false`에서도 지켜지는가 | 지켜집니다. 2027-01-02에 소유자가 `develop`에서 watch를 실행하니 환경의 규칙에 막혀 한 단계도 돌지 않고 실패했습니다. 같은 날 `main`에서 직접 실행한 것은 비밀을 읽어 신호를 보냈습니다. |
+| 하트비트의 신호가 나가는가 | 나갑니다(2027-01-02). `publish`는 Mac에서 직접 한 번, `watch`는 `main`의 실행에서 `heartbeat: sent (ok)`. 발행이 스스로 보내는 것은 다음 야간 발행의 콘솔에서 봅니다. 실패 신호에 알림이 오는 것은 경보 훈련에서 봤습니다 |
+| 프로브가 서버 중단을 10분 안에 알리는가 | 알립니다. [2027-01-02 훈련](drills/2027-01-02.md)에서 두 번 |
 | 경고의 수가 발행 기록에 실리는가 | 테스트로 확인: 실제 전처리기가 쓴 보고서를 배포 후 점검의 함수가 읽어 줄을 만듭니다(`site/tests/unit/run-report.test.ts`). 실제 `checks.jsonl`의 줄은 병합 뒤 첫 야간 발행에서 확인 |
-| 새 줄이 Loki에서 `origin="build"`로 보이는가, 숨긴 글 경고 규칙이 울리는가 | 미확인. Alloy 설정은 그대로이고 같은 JSON 칸을 씁니다. 소유자가 규칙을 더한 뒤 확인 |
+| 새 줄이 Loki에서 `origin="build"`로 보이는가, 숨긴 글 경고 규칙이 울리는가 | 미확인. Alloy 설정은 그대로이고 같은 JSON 칸을 씁니다. 소유자가 규칙을 더함(2027-01-02). 그날 새벽 발행에는 이 경고가 0건이어서 울리는 것은 못 봄 |
 | 글 때문에 멈춘 발행이 위의 신호로 오는가 | 저장소 쪽은 테스트로 확인: 전처리기가 종료 코드 1로 끝나고 볼트와 출력 폴더에 아무것도 쓰지 않습니다(`preprocessor/tests/stops_test.rs`). Jenkins에서 단계가 실패로 끝나는 것과 알림은 실제로 멈춘 발행에서 보지 못했습니다 |
 
 ## 남은 일
@@ -398,6 +414,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows (schedule)
 - https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments (`deployment: false`)
 - https://grafana.com/docs/grafana-cloud/testing/synthetic-monitoring/configure-alerts/configure-per-check-alerts/
+- https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/nodata-and-error-states/ (`DatasourceNoData`, `rulename`)
 - https://grafana.com/pricing/
 - https://healthchecks.io/docs/http_api/
 - https://healthchecks.io/pricing

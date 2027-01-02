@@ -301,6 +301,61 @@ fn pub004_to_pub006_from_a_site_page() {
     );
 }
 
+/// BR2.5–BR2.6: a bar and words behind the name change nothing. The name
+/// stands in front of the bar, as the transform reads it, so such an embed
+/// of a site page or of the retired note stops the run like any other.
+#[test]
+fn an_embed_with_a_bar_is_judged_by_the_name_in_front_of_it() {
+    let diags = build_err(vec![
+        page("about", "## 소개\n문단 ^b1\n"),
+        post(
+            "p1",
+            concat!(
+                "![[T about|이름]]\n",
+                "![[T about#소개|이름]]\n",
+                "![[T about#^b1|이름]]\n",
+                "| 열 |\n| --- |\n| ![[T about\\|칸]] |\n",
+            ),
+        ),
+    ]);
+    let details: Vec<String> = diags.iter().map(format_diagnostic).collect();
+    assert_eq!(
+        details,
+        vec![
+            "PUB009 vault/p1.md: whole transclusion of site page: ![[T about|이름]]",
+            "PUB009 vault/p1.md: heading transclusion of site page: ![[T about#소개|이름]]",
+            "PUB009 vault/p1.md: block transclusion of site page: ![[T about#^b1|이름]]",
+            "PUB009 vault/p1.md: whole transclusion of site page: ![[T about\\|칸]]",
+        ]
+    );
+
+    let diags = build_err(vec![
+        retired("home", "## 소개\n문단 ^b1\n"),
+        page(
+            "about",
+            "![[T home|집]]\n![[T home#소개|집]]\n![[T home#^b1|집]]\n",
+        ),
+    ]);
+    assert_eq!(
+        summary(&diags),
+        vec![
+            (DiagnosticCode::Pub004, "pages/about.md".into(), None),
+            (DiagnosticCode::Pub005, "pages/about.md".into(), None),
+            (DiagnosticCode::Pub006, "pages/about.md".into(), None),
+        ]
+    );
+}
+
+/// An embed with a bar that is written as code is text, as without a bar.
+#[test]
+fn an_embed_with_a_bar_inside_code_is_not_checked() {
+    let catalog = PublicationCatalog::build(make_index(vec![
+        page("about", "소개.\n"),
+        post("p1", "`![[T about|이름]]`\n\n```\n![[T about|이름]]\n```\n"),
+    ]));
+    assert!(catalog.is_ok());
+}
+
 /// BR2.5: the retired note is not published, so its own embeds are not checked.
 #[test]
 fn the_retired_notes_own_embeds_are_not_checked() {

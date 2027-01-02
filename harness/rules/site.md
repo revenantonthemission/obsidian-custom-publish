@@ -8,14 +8,16 @@
 ## Moved addresses and the redirect table
 
 - Tags, tag pages and the graph live at `/writing/tags`, `/writing/tags/<key>`, `/writing/graph`; `/graph.json` stays a data file. `site/src/lib/tag-urls.mjs` is the only place a tag or graph address is written (`sanitizeTag`, `tagPath`/`tagHref`, `tagIndexPath`, `graphPath`, and the old `/tags`, `/tags/<key>`, `/graph`); never write one as a literal
-- The build writes `dist/_redirects.json` (`{version: 1, rules: [{from, to}]}`, decoded paths, sorted) from the built tag pages in the `astro:build:done` hook of `scripts/build/legacy-redirects-integration.mjs`. It validates with the server's own G1–G8 grammar (`scripts/redirect-table.mjs`) and fails the build with `REDIRECT_PATH_INVALID` or `REDIRECT_TARGET_MISSING` rather than ship a table the server would reject
+- The build writes `dist/_redirects.json` (`{version: 1, rules: [{from, to}]}`, decoded paths, sorted) from the built tag pages in the `astro:build:done` hook of `scripts/build/legacy-redirects-integration.mjs`. Addresses of posts and hubs that are gone come from `site/config/retired-addresses.json`: each row names the tag that takes the address over, never an address, and a row that does not fit today's build is dropped (`scripts/build/retired-addresses.mjs`). It validates with the server's own G1–G8 grammar (`scripts/redirect-table.mjs`) and fails the build with `REDIRECT_PATH_INVALID` or `REDIRECT_TARGET_MISSING` rather than ship a table the server would reject
 - `site/scripts/publish-dist.sh <dist> <web-root>` is the one deploy copy (`just deploy` and the Jenkins Deploy stage call it): the pages first, with the table excluded, then the table `cp`'d to `.redirects.json.tmp` and `mv -f`'d into place (fresh mtime, atomic), so a rule never goes live before its page. A build with no table removes the web root's
 - `local-server.mjs` answers a matched old address 301 with `Cache-Control: no-cache` (400 for a percent-encoded control byte in the query), re-reads the table when it appears or changes, and serves a path that is a directory by its `index.html` (so `/writing/tags/node.js` works). Its start-up line ends `(redirects: none | <n> rules | table rejected)`. launchd runs the server from this working copy: restart `dev.rvnnt.blog` only from a copy at (or after) the merged commit, with `local-server.mjs` and `redirect-table.mjs` unmodified — an older copy has no redirect branch
 - `grouped.css` carries the `‹ Writing` back link's rules and is inlined into every page that loads it; it must stay under Vite's 4,096-byte per-stylesheet inline limit. `tests/unit/legacy-redirects-build.test.ts` fails otherwise; move the back-link rules to their own stylesheet first rather than let `grouped.css` become a request on every page
 
 ## Astro gotchas
 
-- Preprocessor outputs raw HTML (callout divs, wikilink anchors) — `rehype-raw` is required in the unified pipeline
+- The preprocessor writes some raw HTML (wikilink anchors, diagram containers), and notes may hold HTML of their own — `rehype-raw` is required in the unified pipeline. HTML that came from a note's text reaches the page only through the allowlist (`html-allowlist.ts`)
+- Callouts are built by the renderer from blockquotes (`callouts.ts`). Images arrive as Markdown images, and the renderer reads their size (`image-size-syntax.ts`)
+- The renderer reads only `$$…$$` as math. Which `$` is math is decided by the preprocessor (`math.rs`)
 - KaTeX set to `strict: false` for Korean text in math blocks
 - Tags may contain `/` — sanitized to `-` via `sanitizeTag()` in `src/lib/tag-urls.mjs` (re-exported by `data.ts`)
 - Korean filenames produce slugs with special chars — slugify strips non-alphanumeric except Korean + hyphens
@@ -24,7 +26,7 @@
 - BaseLayout.astro `<script is:inline>` blocks must be ES5 (no const/let, no arrow functions) — they run before any polyfills. Prettier's `trailingComma: "es5"` keeps them ES5. Their exact bytes are pinned in `INHERITED_INLINE_SCRIPT_BASELINES` (`scripts/profile/asset-budget.mjs`): any edit, a reformat included, needs a new baseline from a `PROFILE_VERIFICATION_BUILD=1` build
 - Preact island `.tsx` files trigger spurious `JSX.IntrinsicElements` TS errors in IDE — `npx astro build` is the source of truth
 - `SVGSVGElement` has no `offsetHeight` — use `getBoundingClientRect()` to trigger reflow on SVG elements
-- `set:html` in PostLayout trusts vault content — revisit if vault ever accepts third-party content
+- The note HTML that goes in with `set:html` is only what `renderMarkdown` returned, which is past the allowlist. Revisit the allowlist if the vault ever accepts third-party content
 - BaseLayout uses `<style is:global>` — scoped styles don't match `set:html` content (callout divs, diagram imgs, code blocks)
 - Rehype wraps `<img>` with non-empty `alt` in `<figure>` + `<figcaption>`; a standalone image's figure replaces its paragraph (no `<p><figure>` nesting), while inline or linked images keep alt only — use `alt=""` for decorative images (diagrams)
 - Icon libraries: `lucide-static` (build-time SVG via `set:html`, through `decorativeIcon()` in `src/lib/icons.ts`) + `lucide-preact` (interactive islands only). Post-page scripts build their icons with DOM APIs in `src/scripts/svg-icon.ts`, never `innerHTML`. Every icon is `aria-hidden` at a 1.75 stroke; the control around it carries the Korean name

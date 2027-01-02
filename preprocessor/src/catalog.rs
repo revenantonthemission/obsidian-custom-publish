@@ -15,8 +15,7 @@
 use std::collections::HashMap;
 
 use crate::stops::Stop;
-use crate::syntax::TRANSCLUSION_RE;
-use crate::transform::{masked_body, transform_outside_fences};
+use crate::transform::{NoteEmbed, masked_body, note_embeds, transform_outside_fences};
 use crate::types::{NoteSource, PostMeta, RawVisibility, VaultIndex};
 
 /// Publication scope of a posts-folder note's `visibility` value.
@@ -390,8 +389,13 @@ fn check_embeds(
         }
         let (mask, body) = masked_body(&note.raw_content);
         transform_outside_fences(&body, |line| {
-            for caps in TRANSCLUSION_RE.captures_iter(line) {
-                let name = mask.restore(caps[1].trim());
+            // The embeds as the transform reads them (`note_embeds`): the
+            // name stands in front of a bar, so `![[Page|words]]` names the
+            // note `Page` here as it does there.
+            for embed in note_embeds(line) {
+                // Without a name the embed brings a part of the note itself.
+                let Some(name) = embed.name else { continue };
+                let name = mask.restore(name);
                 // The note the transform would bring in for this name
                 // (`VaultIndex::resolve_name`): `![[page.md]]` and
                 // `![[PAGE]]` embed the same note as `![[Page]]`. A name
@@ -407,8 +411,8 @@ fn check_embeds(
                 let Some(target) = protected.get(name.as_str()).copied().or(resolved) else {
                     continue;
                 };
-                let matched = mask.restore(&caps[0]);
-                diags.push(embed_diagnostic(note, target, &caps, &matched));
+                let matched = mask.restore(&line[embed.range.clone()]);
+                diags.push(embed_diagnostic(note, target, &embed, &matched));
             }
             line.to_string()
         });
@@ -464,12 +468,12 @@ fn check_text(
 fn embed_diagnostic(
     note: &PostMeta,
     target: EntryKind,
-    caps: &regex::Captures<'_>,
+    embed: &NoteEmbed<'_>,
     matched: &str,
 ) -> PublicationDiagnostic {
-    let form = if caps.get(2).is_some() {
+    let form = if embed.block.is_some() {
         2
-    } else if caps.get(3).is_some() {
+    } else if embed.heading.is_some() {
         1
     } else {
         0

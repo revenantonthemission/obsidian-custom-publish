@@ -194,7 +194,7 @@ test.describe('hub and tag pages (W6, W7)', () => {
 test.describe('not found (W11)', () => {
   test.use({ viewport: viewportFor(1024) });
 
-  test('names the problem, offers search and home as 44 px capsules, and lists recent posts', async ({
+  test('names the problem, offers search, tags and home as 44 px capsules, and lists recent posts', async ({
     page,
   }) => {
     await gotoSettled(page, '/404');
@@ -205,6 +205,10 @@ test.describe('not found (W11)', () => {
     await expect(page.getByText('주소가 바뀌었을 수 있습니다.')).toBeVisible();
     const search = page.getByRole('button', { name: '사이트 검색' });
     await expect(search).toHaveCSS('background-color', LIGHT.tintFill);
+    await expect(page.getByRole('link', { name: '태그 보기' })).toHaveAttribute(
+      'href',
+      '/writing/tags'
+    );
     await expect(page.getByRole('link', { name: '홈으로' })).toHaveAttribute('href', '/');
     expect(
       undersized(await measureTargets(page, '.not-found-actions :is(a, button)'), TARGET)
@@ -241,6 +245,10 @@ test.describe('graph page (W8; FR5.6)', () => {
     });
     await expect(hubRow.getByRole('link', { name: 'Simple Post', exact: true })).toBeVisible();
     expect(undersized(await measureTargets(page, '.graph-list a'), TARGET)).toEqual([]);
+    const related = hubRow.getByRole('link', { name: 'Simple Post', exact: true });
+    const restColor = await related.evaluate((link) => getComputedStyle(link).color);
+    await related.hover();
+    await expect(related).not.toHaveCSS('color', restColor);
     await page.keyboard.press(browserName === 'webkit' ? 'Alt+Tab' : 'Tab');
     const href = await page.evaluate(() =>
       document.activeElement?.closest('[role="tabpanel"]')

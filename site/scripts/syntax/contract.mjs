@@ -31,6 +31,13 @@
 // Moving a row from 'same' to 'gap', deleting a row or loosening its checks
 // weakens the check: say so in the pull request's title (AGENTS.md, "테스트").
 //
+// Which gap is worth closing first depends on what the notes really use. So
+// the build counts, in the notes it publishes, how often the notation of each
+// gap row stands (preprocessor/src/gaps.rs; the numbers are printed and
+// written to the run report, without any note name). The judge holds that
+// list and this one together: a row counted there is a gap here, and a gap
+// here is counted there or named in UNCOUNTED_GAPS below with the reason.
+//
 // The checks state what Obsidian's help documents, not what the site happens
 // to do. `kind` says what sort of expectation a row holds:
 //
@@ -66,15 +73,26 @@ export const KINDS = Object.freeze({
 
 /**
  * What an expectation rests on where Obsidian's help does not state it, and
- * the label the document shows for each. None of it was checked in the app.
+ * the label the document shows for each. Only `seen` was checked in the app:
+ * the owner looked at the row's own line there.
  * The document says which pages stand behind each of them ("수식").
  */
 export const GROUNDS = Object.freeze({
+  seen: '소유자가 앱에서 본 동작',
   stated: '포럼에 적힌 규칙',
   port: '다른 구현의 설명',
   report: '사용자 보고',
   known: '출처 없이 아는 동작',
   own: '이 저장소의 판단',
+});
+
+/**
+ * Gap rows whose notation the build does not count in the notes
+ * (preprocessor/src/gaps.rs), and why not. Every other gap row is counted.
+ */
+export const UNCOUNTED_GAPS = Object.freeze({
+  e45: '빌드가 이미 경고로 알립니다(링크로 남긴 임베드, 경고 종류 `embed`).',
+  n29: '그림 설명 안의 금액은 모양만으로 수식과 구분되지 않습니다.',
 });
 
 /** Notes the rows link to or embed. They are not rows themselves. */
@@ -354,8 +372,9 @@ export const rows = Object.freeze([
     family: '강조',
     name: '역슬래시로 형광 끄기',
     kind: 'core',
-    status: 'gap',
-    today: '`<mark>` 태그가 글자로 보입니다.',
+    status: 'same',
+    // The help's list of characters to escape has no `=`.
+    restsOn: ['known'],
     html: [/==형광 아님==/],
     noHtml: [/<mark/],
   },
@@ -376,6 +395,19 @@ export const rows = Object.freeze([
     html: [/<mark><code>/],
     text: [/a < b && c/],
     noText: [/&lt;|&amp;/],
+  },
+  {
+    id: 'c15',
+    family: '강조',
+    name: '형광 안의 링크',
+    kind: 'core',
+    status: 'same',
+    restsOn: ['known'],
+    html: [
+      /<mark><a href="\/posts\/target-note\/?">Target Note<\/a> 를 보세요<\/mark>/,
+      /<mark><a href="\/posts\/target-note\/?">글<\/a> 도<\/mark>/,
+    ],
+    noText: [/<a href/],
   },
 
   // ── 링크
@@ -737,8 +769,7 @@ export const rows = Object.freeze([
     family: '링크',
     name: '표시 이름 안의 코드에 든 <',
     kind: 'core',
-    status: 'gap',
-    today: '표시 이름 안의 코드에 든 `<`가 `&lt;`로 보입니다.',
+    status: 'same',
     html: [/<a href="\/posts\/target-note\/?">/],
     text: [/a < b/],
     noText: [/&lt;/],
@@ -760,10 +791,8 @@ export const rows = Object.freeze([
     family: '링크',
     name: '백슬래시로 막은 \\[[노트]] 는 글자',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['known'],
-    today:
-      '링크로 읽습니다. 링크의 태그가 글자로 보이고, 이름이 가리키는 노트가 없으면 발행이 멈춥니다.',
     text: [/\[\[Target Note\]\]/],
     noText: [/<a href/],
     noHtml: [/<a href="\/posts\/target-note/],
@@ -1267,11 +1296,11 @@ export const rows = Object.freeze([
     family: '임베드',
     name: '이름 뒤에 막대가 붙은 노트 임베드 ![[노트|글]]',
     kind: 'core',
-    status: 'gap',
-    restsOn: ['known'],
-    today: '노트를 가져오지 않고 `노트|글`이 글자로 나옵니다. 빌드가 알리지 않습니다.',
+    status: 'same',
+    restsOn: ['report'],
     html: [/대상 노트의 첫 문단/],
-    noHtml: [/Target Note\|/],
+    // The words behind the bar name nothing and are not shown.
+    noHtml: [/Target Note\|/, /다른 이름/],
   },
 
   // ── 블록 ID
@@ -1591,8 +1620,7 @@ export const rows = Object.freeze([
     family: '목록',
     name: '다른 글자로 표시한 할 일 [?] [-]',
     kind: 'core',
-    status: 'gap',
-    today: '체크박스가 되지 않고 `[?]`, `[-]` 글자 그대로 나옵니다.',
+    status: 'same',
     html: [/<input[^>]*checked[^>]*>\s*물음표/, /<input[^>]*checked[^>]*>\s*취소한 일/],
     noHtml: [/\[\?\]/, /\[-\]/],
   },
@@ -1746,10 +1774,18 @@ export const rows = Object.freeze([
     family: '각주',
     name: '인라인 각주 ^[글]',
     kind: 'core',
-    status: 'gap',
-    today: '각주가 되지 않고 `^[글]` 글자 그대로 나옵니다.',
+    status: 'same',
     html: [/<sup>/, /인라인 각주 내용/],
     noHtml: [/\^\[인라인 각주 내용\]/],
+  },
+  {
+    id: 'k05',
+    family: '각주',
+    name: '코드 안의 ^[ ]는 그대로',
+    kind: 'core',
+    status: 'same',
+    html: [/<code>배열\^\[0\]<\/code>/, /<pre[^>]*>[\s\S]*값\^\[1\]/],
+    noHtml: [/<sup>/, /footnote/],
   },
 
   // ── 주석
@@ -2158,9 +2194,10 @@ export const rows = Object.freeze([
     family: '수식',
     name: '화학식 \\ce (mhchem)',
     kind: 'core',
-    status: 'gap',
-    today: '`\\ce`가 빨간 글자로 보입니다.',
-    html: [/katex/],
+    status: 'same',
+    restsOn: ['report'],
+    // The formula is set, and keeps its TeX beside what is drawn.
+    html: [/class="katex"/, /\\ce\{H2O\}/],
     noHtml: [/katex-error/, /color:#cc0000/],
   },
   {
@@ -2311,9 +2348,8 @@ export const rows = Object.freeze([
     family: '수식',
     name: '표시 이름 [[노트|이름]] 안의 $ 는 글자',
     kind: 'core',
-    status: 'gap',
+    status: 'same',
     restsOn: ['report'],
-    today: '표시 이름 안의 `$…$`가 수식으로 조판됩니다.',
     text: [/넓이 \$\\pi r\^2\$ 를 보세요/],
     noHtml: [/class="katex"/],
   },
@@ -2426,11 +2462,12 @@ export const rows = Object.freeze([
     family: '수식',
     name: '줄 가운데에 쓴 $$식$$',
     kind: 'core',
-    status: 'gap',
-    restsOn: ['known'],
-    today: '문장 안 수식으로 나옵니다. 가운데에 따로 놓이지 않습니다.',
-    html: [/katex-display/],
+    status: 'same',
+    restsOn: ['seen'],
+    // Set apart, between the words of its line and inside their paragraph.
+    html: [/<p>앞 글 <span class="katex-display">[\s\S]*<\/span> 뒤 글<\/p>/],
     noHtml: [/katex-error/],
+    noText: [/\$/],
   },
   {
     id: 'n29',

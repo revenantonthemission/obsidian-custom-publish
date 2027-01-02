@@ -116,6 +116,12 @@
   font-size: 1em;
 }
 
+/* Display math between the words of a paragraph is set apart like a block of
+   math (math-apart.ts), so it keeps the size of one: KaTeX's own. */
+.post-content > p .katex-display > .katex {
+  font-size: 1.21em;
+}
+
 /* Display math scrolls in its own region; the padding keeps tall glyphs unclipped. */
 .post-content .katex-display {
   margin-block: var(--space-5);

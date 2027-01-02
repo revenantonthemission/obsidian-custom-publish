@@ -5,7 +5,8 @@
 // into the build's own output directory, so `just site-build` and the Jenkins
 // Build Site step keep running the same `npx astro build` and no pipeline stage
 // is added. The rules come from the tag pages the build produced, so a rule
-// cannot exist without its page. Before writing, the table must pass the same
+// cannot exist without its page, plus the retired addresses that still apply to
+// this build (retired-addresses.mjs, which drops the others). Before writing, the table must pass the same
 // G1–G8 validator the server uses, carry no duplicate `from` and no loop, and
 // name only targets present in the same output; anything else fails the build
 // with a coded error and writes no table, so the nightly deploy never runs.
@@ -26,6 +27,11 @@ import {
   REDIRECT_TABLE_VERSION,
   validateRedirectTable,
 } from '../redirect-table.mjs';
+import {
+  describeRetiredAddresses,
+  readRetiredAddresses,
+  resolveRetiredAddresses,
+} from './retired-addresses.mjs';
 
 function codedError(code, detail) {
   return Object.assign(new Error(`${code} ${detail}`), { code });
@@ -50,13 +56,14 @@ function byFrom(left, right) {
   return left.from < right.from ? -1 : left.from > right.from ? 1 : 0;
 }
 
-/** The two fixed rules plus one rule per key, sorted by `from` (BR3.1). */
-function buildRules(keys) {
+/** The two fixed rules, one rule per key and the retired ones, sorted by `from` (BR3.1). */
+function buildRules(keys, retired) {
   const rules = [
     { from: legacyTagIndexPath(), to: tagIndexPath() },
     { from: legacyGraphPath(), to: graphPath() },
     // One key gives both sides, so a rule never mixes keys (BR2.1).
     ...keys.map((key) => ({ from: legacyTagPath(key), to: tagPath(key) })),
+    ...retired,
   ];
   return rules.sort(byFrom);
 }
@@ -93,13 +100,15 @@ async function assertTargetsBuilt(outDir, rules) {
 
 /**
  * Writes `<outDir>/_redirects.json` from the tag pages in `outDir` and returns
- * the table. Two runs over the same output give the same bytes.
+ * the table. Two runs over the same output give the same bytes. `log` receives
+ * one line that counts the retired addresses kept and dropped.
  */
-export async function writeRedirectTable(outDir) {
+export async function writeRedirectTable(outDir, { retired = [], log = () => undefined } = {}) {
   const root = outDir instanceof URL ? fileURLToPath(outDir) : outDir;
+  const resolved = await resolveRetiredAddresses(root, retired);
   const candidate = {
     version: REDIRECT_TABLE_VERSION,
-    rules: buildRules(await builtTagKeys(root)),
+    rules: buildRules(await builtTagKeys(root), resolved.rules),
   };
   const result = validateRedirectTable(candidate);
   if (!result.ok) throw validationError(result.error);
@@ -107,15 +116,20 @@ export async function writeRedirectTable(outDir) {
   await assertTargetsBuilt(root, result.rules);
   const table = Object.freeze({ version: REDIRECT_TABLE_VERSION, rules: result.rules });
   await writeFile(join(root, REDIRECT_TABLE_FILE), `${JSON.stringify(table, null, 2)}\n`);
+  log(describeRetiredAddresses(resolved));
   return table;
 }
 
-export default function legacyRedirectsIntegration() {
+/** `listFile` is a test seam: astro.config.mjs passes nothing, for the committed list. */
+export default function legacyRedirectsIntegration({ listFile } = {}) {
   return {
     name: 'rvnnt-legacy-redirects',
     hooks: {
       'astro:build:done': async ({ dir, logger }) => {
-        const table = await writeRedirectTable(dir);
+        const table = await writeRedirectTable(dir, {
+          retired: await readRetiredAddresses(listFile),
+          log: (line) => logger.info(line),
+        });
         logger.info(`wrote ${REDIRECT_TABLE_FILE} (${table.rules.length} rules)`);
       },
     },

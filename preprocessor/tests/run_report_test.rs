@@ -1,6 +1,10 @@
 //! The run report (`run-report.json`): the warnings of a run, counted by
 //! kind, for the publish record to carry (`warnings`, `output`). Real binary,
 //! temporary vaults: the counts belong to one process.
+//!
+//! The report also holds the count of the syntax the site draws differently
+//! from Obsidian (`gaps`); `syntax_gaps_test.rs` is about those numbers.
+//! Here its place in the report is pinned.
 
 mod common;
 
@@ -23,6 +27,12 @@ const KINDS: [&str; 8] = [
     "hidden-rest",
     "plugin-syntax",
     "source",
+];
+
+/// The rows of the syntax contract the report counts (`gaps::Gap::row`).
+const GAP_ROWS: [&str; 17] = [
+    "d18", "d23", "e10", "e11", "e12", "e13", "e19", "e20", "e34", "g17", "n04", "o02", "p07",
+    "r01", "r02", "t01", "t02",
 ];
 
 struct Vault {
@@ -153,6 +163,76 @@ fn the_report_is_the_schema_number_and_the_counts_and_nothing_else() {
     "hidden-rest": 0,
     "plugin-syntax": 0,
     "source": 0
+  },
+  "syntax_gaps": {
+    "d18": {
+      "notes": 0,
+      "places": 0
+    },
+    "d23": {
+      "notes": 0,
+      "places": 0
+    },
+    "e10": {
+      "notes": 0,
+      "places": 0
+    },
+    "e11": {
+      "notes": 0,
+      "places": 0
+    },
+    "e12": {
+      "notes": 0,
+      "places": 0
+    },
+    "e13": {
+      "notes": 0,
+      "places": 0
+    },
+    "e19": {
+      "notes": 0,
+      "places": 0
+    },
+    "e20": {
+      "notes": 0,
+      "places": 0
+    },
+    "e34": {
+      "notes": 0,
+      "places": 0
+    },
+    "g17": {
+      "notes": 0,
+      "places": 0
+    },
+    "n04": {
+      "notes": 0,
+      "places": 0
+    },
+    "o02": {
+      "notes": 0,
+      "places": 0
+    },
+    "p07": {
+      "notes": 0,
+      "places": 0
+    },
+    "r01": {
+      "notes": 0,
+      "places": 0
+    },
+    "r02": {
+      "notes": 0,
+      "places": 0
+    },
+    "t01": {
+      "notes": 0,
+      "places": 0
+    },
+    "t02": {
+      "notes": 0,
+      "places": 0
+    }
   }
 }"#
     );
@@ -220,15 +300,31 @@ fn the_warning_lines_read_as_they_did_before_they_were_counted() {
 #[test]
 fn the_report_holds_no_note_name_path_or_text() {
     let v = vault_with_warnings();
+    // Syntax the site draws differently, so those counts are not all 0.
+    put(
+        &v.notes,
+        "Secret.md",
+        &note("#비밀태그 와 #비밀/하위\n\n> [!비밀종류] 비밀 제목\n> 비밀 내용\n"),
+    );
 
     let run = publish(&v);
 
     assert_eq!(run.status.code(), Some(0), "stderr: {}", stderr_of(&run));
     let report = report_text(&v.output);
+    assert!(
+        !report.contains("비밀") && !report.contains("Secret"),
+        "{report}"
+    );
     // Everything outside the fixed names is a digit or JSON punctuation.
-    let mut rest = report.replace("\"schema\"", "").replace("\"warnings\"", "");
+    let mut rest = report;
+    for name in ["schema", "warnings", "syntax_gaps", "notes", "places"] {
+        rest = rest.replace(&format!("\"{name}\""), "");
+    }
     for kind in KINDS {
         rest = rest.replace(&format!("\"{kind}\""), "");
+    }
+    for row in GAP_ROWS {
+        rest = rest.replace(&format!("\"{row}\""), "");
     }
     assert!(
         rest.chars()

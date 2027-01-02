@@ -14,7 +14,7 @@ use crate::layout::{
 };
 use crate::syntax::{
     BLOCK_ID_RE, IMAGE_EMBED_RE, IMAGE_SIZE_RE, MARKDOWN_IMAGE_RE, OWN_EMBED_RE, TRANSCLUSION_RE,
-    WIKILINK_RE, frontmatter_range,
+    frontmatter_range, is_escaped, replace_wikilinks,
 };
 use crate::types::VaultIndex;
 use crate::warnings::{self, Kind};
@@ -182,7 +182,9 @@ struct MarkerRecognition {
 ///
 /// Handles: frontmatter stripping, image embed conversion, transclusion inlining,
 /// wikilink conversion, and diagram rendering (D2, Typst, Mermaid).
-/// Leaves footnotes and callouts as written: the site's renderer reads them.
+/// Leaves callouts and footnotes with a label as written: the site's renderer
+/// reads them. A footnote written in a sentence (`^[…]`) becomes one with a
+/// label (`inline_notes.rs`).
 pub fn transform_content(index: &VaultIndex, post_idx: usize) -> String {
     transform_content_with_assets(index, post_idx, None).0
 }
@@ -274,7 +276,14 @@ pub fn transform_note(
     let mut images = embeds.images;
     images.sort();
     images.dedup();
-    let content = convert_wikilinks(&content, index, post_idx, kinds, &mask);
+    // A footnote written in a sentence (`^[…]`) becomes a reference with a
+    // label and a definition behind the last line: the only form of a
+    // footnote the site's Markdown reader knows. Over the note and what it
+    // embeds, so one page counts its labels once. Before the links: the
+    // brackets of `^[[[노트]] 를 보세요]` are the footnote's first, and the
+    // passes below then read the definition like any other line.
+    let content = crate::inline_notes::as_labelled(&content);
+    let content = convert_wikilinks(&content, index, post_idx, kinds, &mut mask);
     let content = convert_markdown_links(&content, index, post_idx, kinds, &mask);
     let content = if is_hub {
         crate::hub_dates::augment_hub_child_links(&content, index)
@@ -386,6 +395,10 @@ impl HighlightClass {
 /// between `==` delimiters, an empty body never matches, and text outside
 /// pairs stays literal. Calls `f` with each captured body. Returns the
 /// transformed text.
+///
+/// A backslash makes the punctuation behind it text, as Markdown reads it:
+/// the `=` of `\==` opens and closes nothing. The backslash stays in the
+/// text; the site's Markdown reader takes it out.
 pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> String) -> String {
     transform_outside_fences(content, |line| {
         let mut result = String::new();
@@ -394,7 +407,16 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
         let mut i = 0;
         let chars: Vec<char> = line.chars().collect();
         while i < chars.len() {
-            if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
+            if chars[i] == '\\' && i + 1 < chars.len() && chars[i + 1].is_ascii_punctuation() {
+                // Outside a pair the two characters stay where they are.
+                // Inside one they are part of the body, which is cut out of
+                // the line as a whole when the pair closes.
+                if !inside {
+                    result.push(chars[i]);
+                    result.push(chars[i + 1]);
+                }
+                i += 2;
+            } else if i + 1 < chars.len() && chars[i] == '=' && chars[i + 1] == '=' {
                 if !inside {
                     inside = true;
                     body_start = i + 2;
@@ -432,6 +454,9 @@ pub(crate) fn scan_highlight_spans(content: &str, mut f: impl FnMut(&str) -> Str
 /// highlight come back as they were written: the site reads what stands
 /// between `<mark>` and `</mark>` as Markdown, so a `<` escaped inside code
 /// would show as `&lt;`, and one escaped inside math would break the formula.
+///
+/// A link that the link passes made inside the body stays a link
+/// (`highlight_body`).
 fn convert_highlights(content: &str) -> String {
     scan_highlight_spans(content, |body: &str| {
         let (stripped, class) = recognize_highlight_body(body);
@@ -442,8 +467,32 @@ fn convert_highlights(content: &str) -> String {
         let class_attr = class
             .map(|c| format!(r#" class="{}""#, c.as_str()))
             .unwrap_or_default();
-        format!(r#"<mark{class_attr}>{}</mark>"#, html_escape(&stripped))
+        format!(r#"<mark{class_attr}>{}</mark>"#, highlight_body(&stripped))
     })
+}
+
+/// A link as the link passes write it into a line (`post_link`, `own_link`,
+/// `convert_markdown_links`): the tag that opens it, to a post, to the first
+/// page or to a place in the note itself, its text, and the tag that closes
+/// it. The text holds no `<`: the passes escape it or keep it behind a mark.
+static MADE_LINK_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r##"<a href="(?:/posts/[^"<>]*|/|#[^"<>]*)">[^<]*</a>"##).unwrap());
+
+/// The body of a highlight, escaped for HTML. The highlight pass runs after
+/// the link passes, so a link in the body is a tag by now: it goes out as it
+/// is, text included, which its pass has escaped already. Escaping it again
+/// would show the tag as text. Any other tag in the body is escaped as
+/// before.
+fn highlight_body(body: &str) -> String {
+    let mut written = String::with_capacity(body.len());
+    let mut at = 0;
+    for link in MADE_LINK_RE.find_iter(body) {
+        written.push_str(&html_escape(&body[at..link.start()]));
+        written.push_str(link.as_str());
+        at = link.end();
+    }
+    written.push_str(&html_escape(&body[at..]));
+    written
 }
 
 /// Remove the recognized marker prefix from every highlight body in a run of
@@ -748,31 +797,49 @@ enum Part {
 
 /// One embed of a note on a line: `![[Note]]`, `![[Note#Heading]]` or
 /// `![[Note#^block-id]]`, or one of the last two without the name of a
-/// note, for a part of the note it is written in.
+/// note, for a part of the note it is written in. Each may carry a bar and
+/// words behind it: `![[Note|words]]`.
 pub(crate) struct NoteEmbed<'l> {
     /// Where it stands in its line.
     pub(crate) range: std::ops::Range<usize>,
-    /// The name of the note as it stands in the line. `None` names the note
-    /// the embed is written in.
+    /// The name of the note as it stands in the line, without a bar and
+    /// what follows it. `None` names the note the embed is written in.
     pub(crate) name: Option<&'l str>,
-    block: Option<&'l str>,
-    heading: Option<&'l str>,
+    pub(crate) block: Option<&'l str>,
+    pub(crate) heading: Option<&'l str>,
+    /// The bar and the words behind it, as they stand in the line: `|words`,
+    /// or `\|words` as a table has it. Empty without a bar.
+    ///
+    /// Obsidian brings the note whatever the words are: they do not choose
+    /// what is embedded. The site shows no title above an embedded note, so
+    /// it has no place for them; they stay only where the embed is left as
+    /// words or as a link.
+    bar: &'l str,
 }
 
 /// The embeds of notes on `line`, in the order they stand in.
 ///
-/// An embed with a name is what the catalog's check reads
-/// (`TRANSCLUSION_RE`), match for match. An embed without a name counts
-/// only where it shares no character with one of those.
+/// This is the one reading of an embed of a note: the transform brings what
+/// it names, the catalog's check keeps site pages and the retired note out
+/// by it (`catalog.rs`, `check_embeds`), and the check that stops a run
+/// looks its names up (`stops.rs`). An embed with a name is a match of
+/// `TRANSCLUSION_RE`. An embed without a name counts only where it shares
+/// no character with one of those.
 pub(crate) fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
     let mut embeds: Vec<NoteEmbed<'_>> = TRANSCLUSION_RE
         .captures_iter(line)
         .filter_map(|caps| {
+            let range = caps.get(0)?.range();
+            let barred = NoteEmbed::with_a_bar(line, range.clone());
+            if let Some(embed) = barred.filter(|embed| embed.name.is_some()) {
+                return Some(embed);
+            }
             Some(NoteEmbed {
-                range: caps.get(0)?.range(),
+                range,
                 name: Some(caps.get(1)?.as_str().trim()),
                 block: caps.get(2).map(|id| id.as_str()),
                 heading: caps.get(3).map(|heading| heading.as_str().trim()),
+                bar: "",
             })
         })
         .collect();
@@ -785,16 +852,75 @@ pub(crate) fn note_embeds(line: &str) -> Vec<NoteEmbed<'_>> {
             .iter()
             .all(|embed| embed.range.end <= range.start || range.end <= embed.range.start);
         if apart {
+            let barred = NoteEmbed::with_a_bar(line, range.clone());
+            if let Some(embed) = barred.filter(|embed| embed.name.is_none()) {
+                embeds.push(embed);
+                continue;
+            }
             embeds.push(NoteEmbed {
                 range,
                 name: None,
                 block: caps.get(1).map(|id| id.as_str()),
                 heading: caps.get(2).map(|heading| heading.as_str().trim()),
+                bar: "",
             });
         }
     }
     embeds.sort_by_key(|embed| embed.range.start);
     embeds
+}
+
+impl<'l> NoteEmbed<'l> {
+    /// The embed that stands at `range` in `line`, `![[…]]`, read with the
+    /// bar between its brackets: `![[Note|words]]`,
+    /// `![[Note#Heading|words]]`, `![[Note#^block-id|words]]`, or one of
+    /// the last two without a name.
+    ///
+    /// The first bar ends what the embed names, as it ends the target of a
+    /// link. A backslash right before it belongs to the bar: that is how a
+    /// table writes one. The name and the part are then read as
+    /// `TRANSCLUSION_RE` and `OWN_EMBED_RE` read them without a bar.
+    ///
+    /// `None` where there is no bar, and where what stands before it names
+    /// nothing: no name and no part, or a `#` with nothing behind it. Such
+    /// an embed is read as it was before bars were.
+    fn with_a_bar(line: &'l str, range: std::ops::Range<usize>) -> Option<Self> {
+        let inside = &line[range.start + "![[".len()..range.end - "]]".len()];
+        let at = inside.find('|')?;
+        let named = &inside[..at];
+        let named = named.strip_suffix('\\').unwrap_or(named);
+        let bar = &inside[named.len()..];
+
+        let (name, part) = match named.split_once('#') {
+            Some((name, part)) => (name, Some(part)),
+            None => (named, None),
+        };
+        let name = Some(name.trim()).filter(|name| !name.is_empty());
+        let (block, heading) = match part {
+            None if name.is_none() => return None,
+            None => (None, None),
+            Some(part) => {
+                let id = part.strip_prefix('^').filter(|id| {
+                    !id.is_empty()
+                        && id
+                            .bytes()
+                            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                });
+                match id {
+                    Some(id) => (Some(id), None),
+                    None if part.trim().is_empty() => return None,
+                    None => (None, Some(part.trim())),
+                }
+            }
+        };
+        Some(NoteEmbed {
+            range,
+            name,
+            block,
+            heading,
+            bar,
+        })
+    }
 }
 
 /// What stands in the place of an embed.
@@ -957,12 +1083,15 @@ impl Embeds<'_> {
             None => self.reading.last().map(|(note, _)| *note),
         };
         let heading = embed.heading.map(|heading| mask.restore(heading));
+        // The words of an embed that brings nothing: what it names, and the
+        // bar with what follows it, as the line has them.
+        let bar = embed.bar;
         let Some(target) = target else {
             let name = embed.name.unwrap_or("");
             return Named::Words(match (embed.block, embed.heading) {
-                (Some(id), _) => format!("{name}#^{id}"),
-                (None, Some(heading)) => format!("{name}#{heading}"),
-                (None, None) => name.to_string(),
+                (Some(id), _) => format!("{name}#^{id}{bar}"),
+                (None, Some(heading)) => format!("{name}#{heading}{bar}"),
+                (None, None) => format!("{name}{bar}"),
             });
         };
         let part = match (embed.block, &heading) {
@@ -1039,9 +1168,9 @@ impl Embeds<'_> {
             // without one a link to the place stays.
             return match (embed.name, embed.block, embed.heading) {
                 (None, _, _) => link(),
-                (Some(name), Some(id), _) => Named::Words(format!("{name}#^{id}")),
-                (Some(name), None, Some(heading)) => Named::Words(format!("{name}#{heading}")),
-                (Some(name), None, None) => Named::Words(name.to_string()),
+                (Some(name), Some(id), _) => Named::Words(format!("{name}#^{id}{bar}")),
+                (Some(name), None, Some(heading)) => Named::Words(format!("{name}#{heading}{bar}")),
+                (Some(name), None, None) => Named::Words(format!("{name}{bar}")),
             };
         };
 
@@ -1294,58 +1423,62 @@ fn heading_section(content: &str, heading: &str, mask: &CodeMask) -> Option<Stri
 ///
 /// Which note a target names is `VaultIndex::resolve_name`. A link without a
 /// target (`[[#Heading]]`, `[[#^block]]`) names a place in the note `own`.
+///
+/// The display name of a link that is made is written by `link_text`, which
+/// keeps the name's code and formulas behind marks of `mask`.
 fn convert_wikilinks(
     content: &str,
     index: &VaultIndex,
     own: usize,
     kinds: Option<&[EntryKind]>,
-    mask: &CodeMask,
+    mask: &mut CodeMask,
 ) -> String {
     let kind_of = |idx: usize| kinds.map_or(EntryKind::Post, |k| k[idx]);
     transform_outside_fences(content, |line| {
-        WIKILINK_RE
-            .replace_all(line, |caps: &regex::Captures| {
-                // A link that is made is made from the text as written. A
-                // link that is not made leaves its text as it stands in the
-                // line (`shown`).
-                let target_shown = caps[1].trim();
-                let target_name = mask.restore(target_shown);
-                let target_name = target_name.as_str();
-                let heading_shown = caps.get(2).map(|m| m.as_str().trim());
-                let heading_raw = heading_shown.map(|heading| mask.restore(heading));
-                let heading_raw = heading_raw.as_deref();
-                let alias_shown = caps.get(3).map(|m| m.as_str().trim());
-                let alias = alias_shown.map(|alias| mask.restore(alias));
-                let alias = alias.as_deref();
+        // A link that a backslash turned into text (`\[[Note]]`) is not
+        // among them and stays as written (`syntax::wikilinks`).
+        replace_wikilinks(line, |caps: &regex::Captures| {
+            // A link that is made is made from the text as written. A
+            // link that is not made leaves its text as it stands in the
+            // line (`shown`).
+            let target_shown = caps[1].trim();
+            let target_name = mask.restore(target_shown);
+            let target_name = target_name.as_str();
+            let heading_shown = caps.get(2).map(|m| m.as_str().trim());
+            let heading_raw = heading_shown.map(|heading| mask.restore(heading));
+            let heading_raw = heading_raw.as_deref();
+            let alias_shown = caps.get(3).map(|m| m.as_str().trim());
 
-                if target_name.is_empty() {
-                    // `[[#Heading]]`: a place in this note. `[[]]` and
-                    // `[[|alias]]` name nothing and stay as written.
-                    let (Some(heading_raw), Some(heading_shown)) = (heading_raw, heading_shown)
-                    else {
-                        return caps[0].to_string();
-                    };
-                    return own_link(index, own, heading_raw, alias)
-                        .unwrap_or_else(|| alias_shown.unwrap_or(heading_shown).to_string());
-                }
-
-                let Some(target_idx) = index.resolve_name(target_name) else {
-                    return alias_shown.unwrap_or(target_shown).to_string();
+            if target_name.is_empty() {
+                // `[[#Heading]]`: a place in this note. `[[]]` and
+                // `[[|alias]]` name nothing and stay as written.
+                let (Some(heading_raw), Some(heading_shown)) = (heading_raw, heading_shown) else {
+                    return caps[0].to_string();
                 };
-                match kind_of(target_idx) {
-                    EntryKind::SitePage => alias_shown.unwrap_or(target_shown).to_string(),
-                    EntryKind::RetiredHomepage => {
-                        format!(
-                            r#"<a href="/">{}</a>"#,
-                            html_escape(alias.unwrap_or(target_name))
-                        )
-                    }
-                    EntryKind::Post => {
-                        post_link(index, target_idx, target_name, heading_raw, alias)
-                    }
+                return match own_link(index, own, heading_raw, alias_shown, mask) {
+                    Some(link) => link,
+                    None => left_as_text(alias_shown, heading_shown, mask),
+                };
+            }
+
+            let Some(target_idx) = index.resolve_name(target_name) else {
+                return left_as_text(alias_shown, target_shown, mask);
+            };
+            match kind_of(target_idx) {
+                EntryKind::SitePage => left_as_text(alias_shown, target_shown, mask),
+                EntryKind::RetiredHomepage => {
+                    let text = match alias_shown {
+                        Some(alias) => link_text(alias, mask),
+                        None => html_escape(target_name),
+                    };
+                    format!(r#"<a href="/">{text}</a>"#)
                 }
-            })
-            .to_string()
+                EntryKind::Post => {
+                    let text = alias_shown.map(|alias| link_text(alias, mask));
+                    post_link(index, target_idx, target_name, heading_raw, text)
+                }
+            }
+        })
     })
 }
 
@@ -1412,19 +1545,145 @@ fn place_in(index: &VaultIndex, note: usize, written: Option<&str>, warn: bool) 
     }
 }
 
+/// What a link that is not made leaves in the line: its display name
+/// (`name_left_as_text`), or without one the name of what it points to, as
+/// it stands in the line.
+fn left_as_text(alias_shown: Option<&str>, named_shown: &str, mask: &mut CodeMask) -> String {
+    match alias_shown {
+        Some(alias) => name_left_as_text(alias, mask),
+        None => named_shown.to_string(),
+    }
+}
+
+/// The display name of a link that is made, ready to stand inside the `<a>`
+/// tag. `shown` is the name as it stands in the line, with the marks of
+/// `mask` that it holds.
+///
+/// The site reads what stands inside the tag as Markdown, so the name is
+/// written for that reader:
+/// - Code in the name goes out as it is written, and the site sets it as
+///   code. Escaping it for HTML, like the text around it, would show the
+///   escapes: the site escapes code itself.
+/// - A `$` in the name is a character (`display_name`).
+/// - The rest is escaped for HTML, as before.
+fn link_text(shown: &str, mask: &mut CodeMask) -> String {
+    display_name(shown, mask, true)
+}
+
+/// The display name of a link that is not made and leaves its name in the
+/// line as text: the name as it stands there, but for its `$`, which are
+/// characters here too (`display_name`).
+fn name_left_as_text(shown: &str, mask: &mut CodeMask) -> String {
+    display_name(shown, mask, false)
+}
+
+/// The display name `shown` of a wikilink, written for the site. `made`
+/// tells whether it goes inside the `<a>` tag of a link that is made
+/// (`link_text`) or stays in the line as text (`name_left_as_text`).
+///
+/// A `$` in the name is a character. Obsidian sets no formula in the display
+/// name of a wikilink, so a formula goes out as its characters, each one
+/// that Markdown could read as something else behind a backslash, and any
+/// other `$` of the running text gets a backslash.
+///
+/// Where the name is code and where a formula is what `math::reading` finds
+/// in the name read alone. A formula goes behind a mark (`CodeMask::keep`),
+/// and so does the code of a link that is made: the passes that follow read
+/// nothing in them, and `math::for_the_site` finds no `$` there that is not
+/// a character.
+fn display_name(shown: &str, mask: &mut CodeMask, made: bool) -> String {
+    let reading = crate::math::reading(shown);
+    // The code and the formulas of the name, in order. `true` for code.
+    let mut set_apart: Vec<(std::ops::Range<usize>, bool)> = reading
+        .code
+        .iter()
+        .map(|code| (code.clone(), true))
+        .chain(reading.spans.iter().map(|span| (span.range.clone(), false)))
+        .collect();
+    set_apart.sort_by_key(|(range, _)| range.start);
+
+    // The running text from `from` to `to`.
+    let running = |from: usize, to: usize, mask: &CodeMask| {
+        let mut text = String::with_capacity(to - from);
+        let mut at = from;
+        let dollars = reading.plain_dollars.iter().copied();
+        for dollar in dollars.filter(|dollar| (from..to).contains(dollar)) {
+            if !is_escaped(shown, dollar) {
+                text.push_str(&shown[at..dollar]);
+                text.push('\\');
+                at = dollar;
+            }
+        }
+        text.push_str(&shown[at..to]);
+        if made {
+            html_escape(&mask.restore(&text))
+        } else {
+            text
+        }
+    };
+
+    let mut text = String::with_capacity(shown.len());
+    let mut at = 0;
+    for (range, is_code) in set_apart {
+        // Code and formulas do not overlap. One that starts inside the one
+        // before it is part of it.
+        if range.start < at {
+            continue;
+        }
+        text.push_str(&running(at, range.start, mask));
+        let written = &shown[range.clone()];
+        if !is_code {
+            let characters = as_characters(&mask.restore(written));
+            text.push_str(&mask.keep(characters));
+        } else if made {
+            let code = mask.restore(written);
+            text.push_str(&mask.keep(code));
+        } else {
+            text.push_str(written);
+        }
+        at = range.end;
+    }
+    text.push_str(&running(at, shown.len(), mask));
+    text
+}
+
+/// `text` for the site to show character by character: what HTML reads is
+/// escaped the HTML way, and the rest of the ASCII punctuation gets a
+/// backslash, which Markdown takes away again.
+fn as_characters(text: &str) -> String {
+    let mut written = String::with_capacity(text.len() * 2);
+    for character in text.chars() {
+        match character {
+            '&' => written.push_str("&amp;"),
+            '<' => written.push_str("&lt;"),
+            '>' => written.push_str("&gt;"),
+            '"' => written.push_str("&quot;"),
+            _ => {
+                if character.is_ascii_punctuation() {
+                    written.push('\\');
+                }
+                written.push(character);
+            }
+        }
+    }
+    written
+}
+
 /// Anchor to a post, with a validated heading fragment or a block fragment.
+/// `text` is the display name, ready for the tag (`link_text`), when the
+/// link has one.
 fn post_link(
     index: &VaultIndex,
     target_idx: usize,
     target_name: &str,
     heading_raw: Option<&str>,
-    alias: Option<&str>,
+    text: Option<String>,
 ) -> String {
     let slug = &index.posts[target_idx].slug;
     let place = place_in(index, target_idx, heading_raw, true);
     let href = format!("/posts/{slug}{}", place.fragment.as_deref().unwrap_or(""));
-    let display = match alias {
-        Some(alias) => html_escape(alias),
+    let display = match text {
+        Some(text) => text,
         // Block ref or invalid heading: show the note name only.
         None => std::iter::once(target_name)
             .chain(place.headings.iter().map(String::as_str))
@@ -1437,12 +1696,19 @@ fn post_link(
 
 /// Anchor to a place in the note itself, `[[#Heading]]` or `[[#^block]]`.
 /// `None` when the note has no such heading: the caller leaves plain text,
-/// as for a link to a note that is not there.
-fn own_link(index: &VaultIndex, own: usize, written: &str, alias: Option<&str>) -> Option<String> {
+/// as for a link to a note that is not there. `alias_shown` is the display
+/// name as it stands in the line (`link_text`).
+fn own_link(
+    index: &VaultIndex,
+    own: usize,
+    written: &str,
+    alias_shown: Option<&str>,
+    mask: &mut CodeMask,
+) -> Option<String> {
     let place = place_in(index, own, Some(written), true);
     let href = place.fragment?;
-    let display = match alias {
-        Some(alias) => html_escape(alias),
+    let display = match alias_shown {
+        Some(alias) => link_text(alias, mask),
         None if place.headings.is_empty() => html_escape(written),
         None => place
             .headings
@@ -2147,14 +2413,14 @@ mod tests {
 
     #[test]
     fn test_code_in_a_link_is_escaped_into_the_anchor() {
-        let (mask, mark) = hidden_code();
+        let (mut mask, mark) = hidden_code();
         let index = index_with_target();
         let content = convert_wikilinks(
             &format!("[[Target|{mark}]] and [[Target#^{mark}]]"),
             &index,
             0,
             None,
-            &mask,
+            &mut mask,
         );
         assert_eq!(
             mask.restore(&content),
@@ -2166,9 +2432,15 @@ mod tests {
 
     #[test]
     fn test_a_link_that_is_not_made_leaves_its_text_where_it_stood() {
-        let (mask, mark) = hidden_code();
+        let (mut mask, mark) = hidden_code();
         let index = index_with_target();
-        let content = convert_wikilinks(&format!("[[Missing|see {mark}]]"), &index, 0, None, &mask);
+        let content = convert_wikilinks(
+            &format!("[[Missing|see {mark}]]"),
+            &index,
+            0,
+            None,
+            &mut mask,
+        );
         assert_eq!(content, format!("see {mark}"));
     }
 
@@ -2220,7 +2492,9 @@ mod tests {
 
     /// The wikilink pass over a line of the note `Own`, no code in it.
     fn wikilinks(line: &str) -> String {
-        convert_wikilinks(line, &index_with_headings(), 1, None, &CodeMask::default())
+        let mut mask = CodeMask::default();
+        let written = convert_wikilinks(line, &index_with_headings(), 1, None, &mut mask);
+        mask.restore(&written)
     }
 
     /// The Markdown link pass over a text of the note `Own`, no code in it.
@@ -2293,6 +2567,81 @@ mod tests {
             wikilinks(r"| [[Target Note\|표 안 이름]] |"),
             r#"| <a href="/posts/target-note">표 안 이름</a> |"#
         );
+    }
+
+    // The display name of a link that is made (`link_text`).
+
+    #[test]
+    fn test_code_in_a_display_name_goes_out_as_written() {
+        let link = r#"<a href="/posts/target-note">"#;
+        assert_eq!(
+            wikilinks("[[Target Note|`a < b` 보기]]"),
+            format!("{link}`a < b` 보기</a>")
+        );
+        // The text around the code is escaped for HTML as before.
+        assert_eq!(
+            wikilinks("[[Target Note|a < b 와 `x & y`]]"),
+            format!("{link}a &lt; b 와 `x & y`</a>")
+        );
+        // A link to a place in the note itself.
+        assert_eq!(
+            wikilinks("[[#Local Heading|`<b>` 쓰는 법]]"),
+            r##"<a href="#local-heading">`<b>` 쓰는 법</a>"##
+        );
+    }
+
+    #[test]
+    fn test_a_dollar_in_a_display_name_is_a_character() {
+        let link = r#"<a href="/posts/target-note">"#;
+        // A formula goes out as its characters, each one that Markdown
+        // could read behind a backslash.
+        assert_eq!(
+            wikilinks(r"[[Target Note|넓이 $\pi r^2$]]"),
+            format!(r"{link}넓이 \$\\pi r\^2\$</a>")
+        );
+        assert_eq!(
+            wikilinks("[[Target Note|$a < b$ 와 $$x*y$$]]"),
+            format!(r"{link}\$a &lt; b\$ 와 \$\$x\*y\$\$</a>")
+        );
+        // A `$` that opens no formula.
+        assert_eq!(
+            wikilinks("[[Target Note|가격 $5]]"),
+            format!(r"{link}가격 \$5</a>")
+        );
+        // One that has its backslash keeps the one.
+        assert_eq!(
+            wikilinks(r"[[Target Note|가격 \$5]]"),
+            format!(r"{link}가격 \$5</a>")
+        );
+        // Code keeps its `$`.
+        assert_eq!(
+            wikilinks("[[Target Note|`$HOME` 과 $x$]]"),
+            format!(r"{link}`$HOME` 과 \$x\$</a>")
+        );
+    }
+
+    #[test]
+    fn test_a_dollar_in_the_name_that_a_link_leaves_as_text_is_a_character() {
+        // A note that is not there, and a heading that this note does not
+        // have. The rest of the name stays as it stands in the line.
+        assert_eq!(
+            wikilinks("[[Nowhere|`a < b` 와 $x$ & 가격 $5]]"),
+            r"`a < b` 와 \$x\$ & 가격 \$5"
+        );
+        assert_eq!(wikilinks("[[#Section One|이름 $x$]]"), r"이름 \$x\$");
+        // Without a display name the name of the note stays as written.
+        assert_eq!(wikilinks("[[가격 $5 노트]]"), "가격 $5 노트");
+    }
+
+    #[test]
+    fn test_as_characters_puts_a_backslash_before_what_markdown_reads() {
+        assert_eq!(as_characters("$a_1*b$"), r"\$a\_1\*b\$");
+        assert_eq!(as_characters(r"\pi `x` [y](z)"), r"\\pi \`x\` \[y\]\(z\)");
+        assert_eq!(
+            as_characters("a < b & \"c\" > d"),
+            "a &lt; b &amp; &quot;c&quot; &gt; d"
+        );
+        assert_eq!(as_characters("가 나 12"), "가 나 12");
     }
 
     #[test]
@@ -2475,6 +2824,87 @@ mod tests {
         let line = "한글 ![[Note]]";
         let embeds = note_embeds(line);
         assert_eq!(&line[embeds[0].range.clone()], "![[Note]]");
+    }
+
+    /// `(name, block, heading, bar)` of each embed of a note on `line`.
+    fn barred_embeds_on(line: &str) -> Vec<(Option<&str>, Option<&str>, Option<&str>, &str)> {
+        note_embeds(line)
+            .into_iter()
+            .map(|embed| (embed.name, embed.block, embed.heading, embed.bar))
+            .collect()
+    }
+
+    #[test]
+    fn test_an_embed_is_read_in_front_of_its_bar() {
+        assert_eq!(
+            barred_embeds_on("![[Note|글]] 과 ![[ Note #Heading |글]] 과 ![[Note#^b-1|글]]"),
+            [
+                (Some("Note"), None, None, "|글"),
+                (Some("Note"), None, Some("Heading"), "|글"),
+                (Some("Note"), Some("b-1"), None, "|글"),
+            ]
+        );
+        // Without a name: a part of the note the embed is written in.
+        assert_eq!(
+            barred_embeds_on("![[#^b-1|글]] 과 ![[#제목 하나|글]]"),
+            [
+                (None, Some("b-1"), None, "|글"),
+                (None, None, Some("제목 하나"), "|글"),
+            ]
+        );
+        // The first bar ends the name. What follows it is words, whatever
+        // it holds.
+        assert_eq!(
+            barred_embeds_on("![[Note|글#제목]] 과 ![[Note|하나|둘]] 과 ![[Note|]]"),
+            [
+                (Some("Note"), None, None, "|글#제목"),
+                (Some("Note"), None, None, "|하나|둘"),
+                (Some("Note"), None, None, "|"),
+            ]
+        );
+        // In a table the bar carries a backslash, which is part of the bar.
+        assert_eq!(
+            barred_embeds_on("| ![[Note\\|글]] | ![[Note#제목\\|글]] |"),
+            [
+                (Some("Note"), None, None, "\\|글"),
+                (Some("Note"), None, Some("제목"), "\\|글"),
+            ]
+        );
+        // An id holds letters, digits and `-`. Anything else after `^` is a
+        // heading, as without a bar.
+        assert_eq!(
+            barred_embeds_on("![[Note#^한글|글]]"),
+            [(Some("Note"), None, Some("^한글"), "|글")]
+        );
+        // Without a bar nothing changes.
+        assert_eq!(
+            barred_embeds_on("![[Note]] 과 ![[Note#Heading]]"),
+            [
+                (Some("Note"), None, None, ""),
+                (Some("Note"), None, Some("Heading"), ""),
+            ]
+        );
+        // Each embed says where it stands, bar and words included.
+        let line = "한글 ![[Note|글]] 뒤";
+        let embeds = note_embeds(line);
+        assert_eq!(&line[embeds[0].range.clone()], "![[Note|글]]");
+    }
+
+    #[test]
+    fn test_what_names_nothing_before_a_bar_is_read_as_without_the_rule() {
+        // No name and no part: the words are the name, as before.
+        assert_eq!(
+            barred_embeds_on("![[|글]] 과 ![[ |글]]"),
+            [(Some("|글"), None, None, ""), (Some("|글"), None, None, ""),]
+        );
+        // A `#` with nothing behind it.
+        assert_eq!(
+            barred_embeds_on("![[Note#|글]] 과 ![[#|글]]"),
+            [
+                (Some("Note"), None, Some("|글"), ""),
+                (None, None, Some("|글"), ""),
+            ]
+        );
     }
 
     /// Where the pattern without a name and the pattern with one share
@@ -3403,6 +3833,50 @@ mod tests {
     }
 
     #[test]
+    fn convert_highlights_keeps_a_link_that_the_link_passes_made() {
+        // To a post, to a place in the note itself, to the first page. The
+        // text of the link is escaped once, by the pass that made it.
+        assert_eq!(
+            convert_highlights(r#"==<a href="/posts/target#sec">이름 &lt; 값</a> 강조 & 끝=="#),
+            r#"<mark><a href="/posts/target#sec">이름 &lt; 값</a> 강조 &amp; 끝</mark>"#
+        );
+        assert_eq!(
+            convert_highlights(r##"==🔴<a href="#here">여기</a> 와 <a href="/">첫 화면</a>=="##),
+            r##"<mark class="hl-red"><a href="#here">여기</a> 와 <a href="/">첫 화면</a></mark>"##
+        );
+    }
+
+    #[test]
+    fn convert_highlights_escapes_every_other_tag_as_before() {
+        for (body, escaped) in [
+            ("<b>굵게</b>", "&lt;b&gt;굵게&lt;/b&gt;"),
+            (
+                r#"<a href="https://example.com">밖</a>"#,
+                "&lt;a href=&quot;https://example.com&quot;&gt;밖&lt;/a&gt;",
+            ),
+            (
+                r#"<a href="/posts/x" onclick="y">글</a>"#,
+                "&lt;a href=&quot;/posts/x&quot; onclick=&quot;y&quot;&gt;글&lt;/a&gt;",
+            ),
+            (
+                r#"<a href="/posts/x"><img src=y></a>"#,
+                "&lt;a href=&quot;/posts/x&quot;&gt;&lt;img src=y&gt;&lt;/a&gt;",
+            ),
+            // A link that the highlight cuts in two is no link inside it.
+            (
+                r#"앞 <a href="/posts/x">이름"#,
+                "앞 &lt;a href=&quot;/posts/x&quot;&gt;이름",
+            ),
+        ] {
+            assert_eq!(
+                convert_highlights(&format!("=={body}==")),
+                format!("<mark>{escaped}</mark>"),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
     fn convert_highlights_marker_only_literal() {
         let result = convert_highlights("==🔴==");
         assert_eq!(result, "==🔴==");
@@ -3523,6 +3997,38 @@ mod tests {
     fn convert_highlights_default_still_unchanged_after_equals_rule() {
         let result = convert_highlights("==plain==");
         assert_eq!(result, r#"<mark>plain</mark>"#);
+    }
+
+    // --- A backslash before `=` (syntax row c12) ---
+
+    #[test]
+    fn convert_highlights_a_backslash_turns_the_delimiters_into_text() {
+        // The backslashes stay: the site's Markdown reader takes them out
+        // and shows `==형광 아님==`.
+        assert_eq!(convert_highlights(r"\==형광 아님\=="), r"\==형광 아님\==");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_opener_leaves_the_rest_text() {
+        assert_eq!(convert_highlights(r"\==x=="), r"\==x==");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_equals_inside_a_pair_does_not_close_it() {
+        assert_eq!(convert_highlights(r"==a\==b=="), r"<mark>a\==b</mark>");
+    }
+
+    #[test]
+    fn convert_highlights_an_escaped_backslash_escapes_nothing() {
+        assert_eq!(convert_highlights(r"\\==x=="), r"\\<mark>x</mark>");
+    }
+
+    #[test]
+    fn convert_highlights_a_backslash_before_a_letter_is_a_backslash() {
+        assert_eq!(
+            convert_highlights(r"C:\dir ==x=="),
+            r"C:\dir <mark>x</mark>"
+        );
     }
 
     #[test]

@@ -19,7 +19,9 @@
 //!    formula between `$$`. The site's renderer takes only `$$…$$` for math
 //!    (`singleDollarTextMath: false` in `site/src/lib/render.ts`). A single
 //!    `$` is a character there whatever stands around it: an amount of
-//!    money, an address, a shell variable.
+//!    money, an address, a shell variable. Display math that shares its line
+//!    with words is written between `$$$`, and the site sets such a formula
+//!    apart from the words (`site/src/lib/math-apart.ts`).
 //!
 //! # What is math
 //!
@@ -1153,12 +1155,17 @@ const BETWEEN_FORMULAS: &str = "&#8288;";
 /// `text`, a finished note body, with its math written the one way the site
 /// reads math: between `$$`.
 ///
-/// - A formula inside a paragraph, `$x$` or `$$x$$`, is written `$$x$$` on
-///   one line.
+/// - A formula inside a paragraph, `$x$`, is written `$$x$$` on one line.
 /// - Display math that shares no line with other text of its paragraph,
 ///   `$$x$$` on a line of its own or over several, becomes a block: the
 ///   site sets `$$…$$` inside a line as part of the line, and Obsidian sets
 ///   it apart.
+/// - Display math that shares a line with words of its paragraph,
+///   `글 $$x$$ 글`, is written `$$$x$$$` on one line. The site sets what
+///   stands between three `$` apart from the words, inside their paragraph
+///   (`site/src/lib/math-apart.ts`). In a heading, in a table cell and
+///   inside emphasis or a link it is written `$$x$$` and stays part of its
+///   line.
 /// - A block keeps its lines. Math that shares a line with one of its `$$`
 ///   moves to a line of its own: the site takes words after the opening
 ///   `$$` for a label and drops them, and takes no line with words for the
@@ -1188,7 +1195,7 @@ pub(crate) fn for_the_site(text: &str) -> String {
         let apart = span.display && span.in_paragraph_text;
         let written = match apart.then(|| as_a_block(text, &span.range)).flatten() {
             Some(block) => block,
-            None => match in_a_line(text, span) {
+            None => match in_a_line(text, span, apart) {
                 // Right after another formula.
                 Some(formula) if last_end == Some(span.range.start) => {
                     format!("{BETWEEN_FORMULAS}{formula}")
@@ -1265,14 +1272,23 @@ fn is_escaped(text: &str, at: usize) -> bool {
     backslashes % 2 == 1
 }
 
-/// The span of math at `span`, written between `$$` on one line. `None` when
-/// it holds nothing.
+/// What a formula stands between where it is part of its line.
+const IN_THE_LINE: &str = "$$";
+
+/// What a formula stands between where the site is to set it apart from the
+/// words of its line. The site's renderer takes three `$` for math as it
+/// takes two, and `site/src/lib/math-apart.ts` reads the third. Display math
+/// holds no `$$` of its own, so three never stand inside it.
+const APART_IN_THE_LINE: &str = "$$$";
+
+/// The span of math at `span`, written on one line: between `$$`, or between
+/// `$$$` where it is `apart`. `None` when it holds nothing.
 ///
 /// A span that runs over lines is put on one: a line that starts with `$$`
 /// and holds no other `$` would open a block on the site. As TeX reads it,
 /// the end of a line is a space, and a `%` takes the rest of its line and the
 /// line's end with it.
-fn in_a_line(text: &str, span: &MathSpan) -> Option<String> {
+fn in_a_line(text: &str, span: &MathSpan, apart: bool) -> Option<String> {
     let signs = if span.display { 2 } else { 1 };
     let inside = span.range.start + signs..span.range.end - signs;
     let mut lines = Vec::new();
@@ -1294,13 +1310,18 @@ fn in_a_line(text: &str, span: &MathSpan) -> Option<String> {
     if math.is_empty() {
         return None;
     }
+    let signs = if apart {
+        APART_IN_THE_LINE
+    } else {
+        IN_THE_LINE
+    };
     // A `$` at the end, which a backslash makes a character, would run
     // together with the closing `$$`. With a space on both sides the site
     // takes one off each.
     Some(if math.ends_with('$') {
-        format!("$$ {math} $$")
+        format!("{signs} {math} {signs}")
     } else {
-        format!("$${math}$$")
+        format!("{signs}{math}{signs}")
     })
 }
 
@@ -2139,8 +2160,10 @@ mod tests {
             for_the_site("식 $e^{2i\\pi} = 1$ 끝\n"),
             "식 $$e^{2i\\pi} = 1$$ 끝\n"
         );
-        assert_eq!(for_the_site("$x$ 와 $$y$$ 와\n"), "$$x$$ 와 $$y$$ 와\n");
-        assert_eq!(for_the_site("글 $$ x $$ 글\n"), "글 $$x$$ 글\n");
+        // Display math beside words goes between three: the site sets it
+        // apart from them.
+        assert_eq!(for_the_site("$x$ 와 $$y$$ 와\n"), "$$x$$ 와 $$$y$$$ 와\n");
+        assert_eq!(for_the_site("글 $$ x $$ 글\n"), "글 $$$x$$$ 글\n");
         assert_eq!(
             for_the_site("| $a$ | $b$ |\n| - | - |\n"),
             "| $$a$$ | $$b$$ |\n| - | - |\n"
@@ -2229,7 +2252,7 @@ mod tests {
             "- 글 $$a + b + c$$ 는\n"
         );
         assert_eq!(for_the_site("$a +  \r\nb$\r\n"), "$$a + b$$\r\n");
-        assert_eq!(for_the_site("글 $$a +\nb$$ 는\n"), "글 $$a + b$$ 는\n");
+        assert_eq!(for_the_site("글 $$a +\nb$$ 는\n"), "글 $$$a + b$$$ 는\n");
         // As TeX reads it, a `%` takes the rest of its line.
         assert_eq!(for_the_site("$a % 주석\nb$\n"), "$$a b$$\n");
         assert_eq!(for_the_site("$a \\% 주석\nb$\n"), "$$a \\% 주석 b$$\n");
@@ -2353,20 +2376,54 @@ mod tests {
     }
 
     #[test]
-    fn display_math_that_shares_its_line_stays_in_it() {
+    fn display_math_that_shares_its_line_with_words_is_written_between_three() {
+        for (text, written) in [
+            ("글 $$x$$ 글\n", "글 $$$x$$$ 글\n"),
+            ("$$x$$ 글\n", "$$$x$$$ 글\n"),
+            ("글 $$x$$\n", "글 $$$x$$$\n"),
+            ("$$x$$ $$y$$\n", "$$$x$$$ $$$y$$$\n"),
+            ("- [ ] $$x$$\n", "- [ ] $$$x$$$\n"),
+            // In a quote, a list item and a footnote, as in a paragraph.
+            ("> 글 $$x$$ 글\n", "> 글 $$$x$$$ 글\n"),
+            ("- 글 $$x$$ 글\n", "- 글 $$$x$$$ 글\n"),
+            ("[^1]: 글 $$x$$ 글\n", "[^1]: 글 $$$x$$$ 글\n"),
+            // Over lines, with words before it: put on one line.
+            ("글 $$a\nb$$\n", "글 $$$a b$$$\n"),
+            // A `$` of its own, and one at its end.
+            (
+                "글 $$a \\text{ if $b$ } c$$\n",
+                "글 $$$a \\text{ if $b$ } c$$$\n",
+            ),
+            ("글 $$a \\$$$ 글\n", "글 $$$ a \\$ $$$ 글\n"),
+            // Beside a formula of the line.
+            ("$a$$$b$$ 글\n", "$$a$$&#8288;$$$b$$$ 글\n"),
+        ] {
+            assert_eq!(for_the_site(text), written, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn display_math_in_a_heading_a_cell_or_emphasis_stays_part_of_its_line() {
         for text in [
-            "글 $$x$$ 글\n",
-            "$$x$$ 글\n",
-            "글 $$x$$\n",
-            "$$x$$ $$y$$\n",
             "# $$x$$\n",
+            "## 글 $$x$$ 글\n",
             "$$x$$\n===\n",
             "| $$x$$ |\n| - |\n",
-            "- [ ] $$x$$\n",
+            "| 글 $$x$$ 글 |\n| - |\n",
             "**$$x$$**\n",
+            "**글 $$x$$ 글**\n",
             "*글\n$$x$$\n글*\n",
+            "[글 $$x$$ 글](https://example.com/)\n",
         ] {
             assert_eq!(for_the_site(text), text, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_formula_of_the_line_is_never_written_between_three() {
+        for text in ["글 $x$ 글\n", "$x$ 글\n", "- $x$\n", "> $x$ 와 $y$\n"] {
+            let written = for_the_site(text);
+            assert!(!written.contains("$$$"), "{text:?} -> {written:?}");
         }
     }
 

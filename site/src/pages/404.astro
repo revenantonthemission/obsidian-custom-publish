@@ -2,10 +2,12 @@
 import BaseLayout from '../layouts/BaseLayout.astro';
 import PostCard from '../components/PostCard.astro';
 import { getAllPostMeta, getPreviewSummary } from '../lib/data';
+import { tagIndexPath } from '../lib/tag-urls.mjs';
 import '../styles/grouped.css';
 
-// Not found (mockups W11; FR4.3): what happened, the two ways on (search is
-// the filled primary action and opens the search dialog), and recent posts.
+// Not found (mockups W11; FR4.3): what happened, the ways on (search is the
+// filled primary action and opens the search dialog; the tag index stands in
+// for an old hub address with no successor), and recent posts.
 const recentPosts = getAllPostMeta()
   .filter((p) => !p.is_hub)
   .slice(0, 5);
@@ -19,6 +21,9 @@ const recentPosts = getAllPostMeta()
       <button type="button" class="capsule capsule-filled" data-search-open>
         사이트 검색
       </button>
+      <a href={tagIndexPath()} class="capsule">
+        태그 보기
+      </a>
       <a href="/" class="capsule">
         홈으로
       </a>

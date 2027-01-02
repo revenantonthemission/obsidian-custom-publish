@@ -1,6 +1,8 @@
 ---
 tags:
   - writing
+  - 글쓰기
+  - constructor
 ---
 
 # Undated Post

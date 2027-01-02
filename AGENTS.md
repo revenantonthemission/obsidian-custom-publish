@@ -18,7 +18,7 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 | --- | --- |
 | `preprocessor/` | Rust CLI. 볼트를 읽어 `content/`를 만듭니다 |
 | `site/` | Astro 사이트. `content/`를 읽어 `site/dist/`를 만듭니다 |
-| `fixtures/vault/` | 테스트용 볼트. 검증은 이것만 읽습니다 |
+| `fixtures/vault/` | 테스트용 볼트. 검증은 이것만 읽습니다. `Syntax/`는 옵시디언 문법 계약의 예문입니다 |
 | `ops/`, `docs/ops/` | 운영 설정 견본과 런북 |
 | `harness/` | 이 지침의 본문: 틀의 구조, 규칙, 절차 |
 | `docs/ai/` | 현재 상태와 배운 것 |
@@ -73,7 +73,7 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 ### 배포와 운영의 경계
 
 - 작업은 `develop`을 대상으로 한 초안 PR로 올립니다. `develop`과 `main`에 직접 push하지 않습니다.
-- `develop`은 매일 밤 발행됩니다. 언제나 발행할 수 있는 상태로 둡니다.
+- 운영 사이트는 매일 새벽 `main`에서 발행됩니다. `develop`은 언제나 `main`에 올릴 수 있는 상태로 둡니다. 올리는 순서는 [docs/ops/promotion.md](docs/ops/promotion.md)에 있습니다.
 - `just deploy`와 `site/scripts/post-deploy-check.mjs`를 점검 목적으로 돌리지 않습니다. 볼트에 날짜를 쓰고, 실패하면 되돌리기와 재배포를 시도합니다.
 - 실제 볼트는 읽기만 하고, 발행 경로 밖에서는 건드리지 않습니다.
 - 사용량에 따라 돈이 나가는 제품이나 설정은 소유자만 켭니다.
@@ -97,8 +97,8 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 3. `just verify-fast`를 돌립니다.
 4. `develop` 대상 초안 PR을 열고 이어받기 칸을 채웁니다.
 5. PR의 판정은 GitHub Actions(`verify-linux`)가 합니다. 실패하면 고칩니다. 같은 PR에서 수리가 3회를 넘으면 멈추고 보고합니다.
-6. 병합은 소유자가 합니다.
-7. 브라우저 검사는 병합한 날 밤, 발행하는 Mac의 야간 작업이 발행 전에 돌립니다. 실패하면 그 밤의 발행이 멈춥니다.
+6. 병합은 소유자가 합니다. `develop`에 받아들이는 것이고, 아직 발행되지 않습니다.
+7. 소유자가 `develop`을 `main`에 올리면 다음 새벽에 발행됩니다. 브라우저 검사는 그때 발행하는 Mac의 야간 작업이 발행 전에 돌립니다. 실패하면 그 밤의 발행이 멈춥니다.
 
 끊겨도 이어지도록, 상태는 PR의 이어받기 칸과 `docs/ai/STATE.md`에 남깁니다. 대화 기록에만 있는 사실에 기대지 않습니다.
 
@@ -109,6 +109,7 @@ Obsidian 볼트의 글을 정적 사이트로 발행합니다. 블로그와 포�
 | 전처리기 (Rust), 발행 CLI, 생성물 | [harness/rules/preprocessor.md](harness/rules/preprocessor.md) |
 | 사이트 (Astro), 주소, 스타일 | [harness/rules/site.md](harness/rules/site.md) |
 | 테스트 | [harness/rules/testing.md](harness/rules/testing.md) |
+| 옵시디언 문법: 계약의 표와 일하는 법 | [docs/authoring/obsidian-syntax.md](docs/authoring/obsidian-syntax.md) |
 | 보호 경로 | [harness/rules/protected-paths.md](harness/rules/protected-paths.md) |
 | 보안 | [harness/rules/security.md](harness/rules/security.md) |
 | 변경 절차 | [harness/loops/change.md](harness/loops/change.md) |

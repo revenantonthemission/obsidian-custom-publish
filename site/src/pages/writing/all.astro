@@ -16,7 +16,7 @@ const groups = postsByYear(getOrdinaryPosts());
 const count = groups.reduce((total, group) => total + group.posts.length, 0);
 ---
 
-<BaseLayout title="모든 글" surface="grouped">
+<BaseLayout title="모든 글" canonicalUrl="/writing/all" surface="grouped">
   <div class="writing-all">
     <header class="listing-header">
       <BackLink />

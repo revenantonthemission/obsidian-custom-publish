@@ -73,6 +73,12 @@ class Draft {
   readonly expected: Expected = { math: [], text: [], code: [] };
   /** How often each kind of piece was written, by name. */
   readonly kinds: Map<string, number>;
+  /**
+   * Whether what is being written is the running text of a paragraph. Display
+   * math beside words is set apart there. In a table cell and in a heading it
+   * stays part of its line.
+   */
+  inParagraph = true;
   private count = 0;
 
   constructor(
@@ -198,11 +204,12 @@ const formulaOverLines: Piece = (draft, line) => {
 
 const displayInLine: Piece = (draft, line) => {
   const tex = draft.pick([...INLINE_TEX, ...DISPLAY_TEX])(draft.word('m'));
-  // It shares its line with a word, so it stays part of the line. Alone
-  // on a line it would be set apart.
+  // It shares its line with a word, so it becomes no block of its own. In
+  // the text of a paragraph it is set apart all the same, between the words
+  // of its line; in a table cell and in a heading it stays part of the line.
   const beside = draft.word('t');
   draft.expected.text.push(beside);
-  draft.expected.math.push({ tex, display: false });
+  draft.expected.math.push({ tex, display: draft.inParagraph });
   line.pending = false;
   if (draft.chance(0.3)) {
     // All on one line: a line that starts with `$$` and holds no other
@@ -210,7 +217,7 @@ const displayInLine: Piece = (draft, line) => {
     draft.used('$$…$$ at the start of a line, before a word');
     return `$$${tex.replaceAll(' ', TIE)}$$${TIE}${beside}`;
   }
-  draft.used('$$…$$ inside a line');
+  draft.used(draft.inParagraph ? '$$…$$ inside a line' : '$$…$$ inside a cell or a heading');
   return `${beside}${TIE}$$${tex}$$`;
 };
 
@@ -396,6 +403,16 @@ function running(draft: Draft, most: number, allowed: (piece: Piece) => boolean)
   return line.text;
 }
 
+/** The same for a table cell or a heading, which hold one line and no block. */
+function runningInOneLine(draft: Draft, most: number): string {
+  draft.inParagraph = false;
+  try {
+    return running(draft, most, (piece) => !NOT_IN_A_CELL.includes(piece));
+  } finally {
+    draft.inParagraph = true;
+  }
+}
+
 /** The lines of a paragraph. */
 function paragraph(draft: Draft): string[] {
   let text = running(draft, 5, () => true);
@@ -503,8 +520,7 @@ function codeBlock(draft: Draft): string[] {
 }
 
 function table(draft: Draft): string[] {
-  const inACell = (piece: Piece): boolean => !NOT_IN_A_CELL.includes(piece);
-  const cell = (): string => running(draft, 2, inACell);
+  const cell = (): string => runningInOneLine(draft, 2);
   const head = draft.word('t');
   draft.expected.text.push(head);
   draft.used('table');
@@ -518,7 +534,7 @@ function table(draft: Draft): string[] {
 
 function heading(draft: Draft): string[] {
   draft.used('heading');
-  return [`## ${running(draft, 3, (piece) => !NOT_IN_A_CELL.includes(piece))}`];
+  return [`## ${runningInOneLine(draft, 3)}`];
 }
 
 /** What stands before the first line of a container and before the others. */
