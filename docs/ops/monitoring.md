@@ -27,13 +27,14 @@ Mac 안에서 도는 지표와 로그, 기존 알림 규칙은 [observability-se
 
 계획에서 고른 하트비트 서비스는 Healthchecks.io입니다. 스크립트는 주소 하나만 받으므로 같은 방식(`주소`로 성공, `주소/fail`로 실패)을 쓰는 다른 서비스로 바꿀 수 있습니다.
 
-### 상태 (2026-12-25)
+### 상태 (2027-01-02)
 
 | 항목 | 상태 |
 | --- | --- |
 | `/build.json`을 쓰는 스크립트와 발행 경로의 호출 | 저장소에 있음. 야간 발행에서 쓰이는 것을 확인함(2026-12-27) |
-| 감시자 스크립트와 예약 워크플로 | 저장소에 있음. 예약 실행은 이 파일이 `main`에 올라간 뒤부터 |
-| 프로브, 하트비트 두 개, 알림 규칙 변경 | 소유자가 계정에서 설정. 아래 "소유자가 설정할 것" |
+| 감시자 스크립트와 예약 워크플로 | `main`에서 예약으로 돎(2027-01-01부터) |
+| 하트비트 두 개와 GitHub 환경 `watch` | 소유자가 설정함(2027-01-02). 둘 다 신호가 나간 것을 실행 기록에서 봄 |
+| 프로브, 알림 규칙 변경 | 소유자가 계정에서 설정. 아래 "소유자가 설정할 것" |
 | 경보 훈련 | 설정이 끝난 뒤 한 번. 아래 "경보 훈련" |
 | 발행의 경고를 세어 발행 기록에 싣는 코드 (2026-12-26) | 저장소에 있음. 병합 뒤 첫 야간 발행에서 확인. 알림 규칙은 소유자가 더함. 아래 "발행의 경고" |
 | Mac의 디스크 여유 경보, Jenkins 프로세스 로그 회전 | 열려 있음. 아래 "남은 일" |
@@ -312,7 +313,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 2. 대상은 `https://rvnnt.dev/build.json`(이 파일이 발행되기 전에는 `https://rvnnt.dev/`), 주기 2분, 프로브 위치 2곳(가까운 곳 하나, 먼 곳 하나).
 3. 성공 조건: 상태 200. `/build.json`을 볼 때는 본문이 `"schema":\s*1`과 맞는지도 넣습니다.
 4. 검사별 알림(Per-check alerts)에서 **Failed checks**를 켭니다: 5분 안에 3번 실패. 인증서 만료(TLS certificate expiration) 14일도 켭니다.
-5. 알림이 기존 Slack 연락처로 가는지 검사의 **Notify** 줄에서 확인합니다.
+5. 알림이 기존 Slack 연락처로 가는지 검사의 **Notify** 줄에서 확인합니다. 프로브의 알림은 다른 규칙처럼 연락처를 직접 고르지 않고 알림 정책(Notification policies)을 따릅니다. Slack이 아니면 Alerting → Notification configuration → Notification policies에서 `namespace = synthetic_monitoring` 조건의 정책을 만들거나 고쳐 Slack 연락처를 고릅니다. 첫 훈련(2027-01-02)에서는 이메일로 갔습니다.
 
 무료 플랜의 한도는 한 달 API 검사 100,000회입니다. 위 설정은 2곳 × (43,200분 ÷ 2분) = 43,200회를 씁니다. HTTP 검사는 페이지의 스크립트를 실행하지 않으므로 방문 집계에 잡히지 않습니다.
 
@@ -326,6 +327,8 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | 발행 확인 기록 없음 (새 규칙) | Loki | `sum(count_over_time({job="obsidian-blog-checks"} [26h]))` | `IS BELOW 1` | **Alerting** |
 
 두 번째 규칙은 값이 있으면 언제나 정상이고, 26시간 동안 점검 기록이 한 줄도 없을 때만 "데이터 없음"으로 울립니다. 발행 하트비트와 같은 것을 다른 서비스에서 한 번 더 보는 규칙입니다. A1, A2는 Alloy를 다시 시작하면 다음 발행까지 값이 비므로 지금처럼 Normal로 둡니다.
+
+새 규칙의 "데이터 없음"은 고르지 않으면 No Data이고, 조회 결과가 비면 `DatasourceNoData`라는 이름의 알림이 옵니다. 어느 규칙인지는 알림의 `rulename`에 있습니다. 위의 두 규칙과 5번의 규칙은 표와 아래에 적은 값으로 바꿔 둡니다.
 
 ### 5. 알림 규칙: 숨긴 글 경고
 
@@ -383,8 +386,9 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 | GitHub 러너에서도 읽히는가 | 이 변경의 PR에서 `dry-run` 작업으로 확인 |
 | Jenkins에서 `/build.json`이 쓰이는가 | 확인함. 2026-12-27 야간 발행 뒤 사이트 밖(클라우드 컨테이너)에서 읽으니 200, 형식 번호 1, `ref`는 `develop`, 커밋은 그날 `develop`의 머리였습니다. 감시자를 읽기만 하는 방식으로 돌린 판정은 `fresh`였습니다. |
 | 감시자가 예약대로 도는가 | 돌지만 드문드문합니다. 2027-01-01 14:55 UTC에 첫 예약 실행이 `main`에서 돌았고 판정은 `fresh`였습니다(하트비트는 아직 설정되지 않아 보내지 않음). 그 앞뒤의 예약 시각 둘에는 2027-01-01 21:11 UTC까지 실행이 없었습니다. 하루도 안 되는 동안 본 것이라, 더 쌓이면 다시 읽습니다 |
-| 환경의 브랜치 제한이 `deployment: false`에서도 지켜지는가 | 미확인. 환경을 만든 뒤 `main`이 아닌 브랜치에서 watch를 실행해 거부되는지 한 번 봅니다. |
-| 프로브, 하트비트, 알림 규칙 | 소유자 설정 뒤 경보 훈련에서 확인 |
+| 환경의 브랜치 제한이 `deployment: false`에서도 지켜지는가 | 지켜집니다. 2027-01-02에 소유자가 `develop`에서 watch를 실행하니 환경의 규칙에 막혀 한 단계도 돌지 않고 실패했습니다. 같은 날 `main`에서 직접 실행한 것은 비밀을 읽어 신호를 보냈습니다. |
+| 하트비트의 신호가 나가는가 | 나갑니다(2027-01-02). `publish`는 Mac에서 직접 한 번, `watch`는 `main`의 실행에서 `heartbeat: sent (ok)`. 발행이 스스로 보내는 것은 다음 야간 발행의 콘솔에서 봅니다. 신호가 끊겼을 때 알림이 오는지는 경보 훈련에서 봅니다 |
+| 프로브, 알림 규칙 | 소유자 설정 뒤 경보 훈련에서 확인 |
 | 경고의 수가 발행 기록에 실리는가 | 테스트로 확인: 실제 전처리기가 쓴 보고서를 배포 후 점검의 함수가 읽어 줄을 만듭니다(`site/tests/unit/run-report.test.ts`). 실제 `checks.jsonl`의 줄은 병합 뒤 첫 야간 발행에서 확인 |
 | 새 줄이 Loki에서 `origin="build"`로 보이는가, 숨긴 글 경고 규칙이 울리는가 | 미확인. Alloy 설정은 그대로이고 같은 JSON 칸을 씁니다. 소유자가 규칙을 더한 뒤 확인 |
 | 글 때문에 멈춘 발행이 위의 신호로 오는가 | 저장소 쪽은 테스트로 확인: 전처리기가 종료 코드 1로 끝나고 볼트와 출력 폴더에 아무것도 쓰지 않습니다(`preprocessor/tests/stops_test.rs`). Jenkins에서 단계가 실패로 끝나는 것과 알림은 실제로 멈춘 발행에서 보지 못했습니다 |
@@ -410,6 +414,7 @@ Node만 있으면 어느 기기에서든 돕니다. 의존성, 자격 증명, �
 - https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows (schedule)
 - https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/control-deployments (`deployment: false`)
 - https://grafana.com/docs/grafana-cloud/testing/synthetic-monitoring/configure-alerts/configure-per-check-alerts/
+- https://grafana.com/docs/grafana/latest/alerting/fundamentals/alert-rule-evaluation/nodata-and-error-states/ (`DatasourceNoData`, `rulename`)
 - https://grafana.com/pricing/
 - https://healthchecks.io/docs/http_api/
 - https://healthchecks.io/pricing
