@@ -141,7 +141,7 @@ curl -sI http://127.0.0.1:8080/ | head -1    # 여전히 블로그의 200
 
 3. 경로는 `Jenkinsfile`이 Jenkins를 실행하는 계정의 홈 폴더를 기준으로 잡습니다. 이 기본값은 2026-12-25에 넣었고 Jenkins에서 아직 돌려 보지 않았습니다(이 Mac에는 아래 전역 변수가 이미 있어 그 값이 먼저 쓰입니다). 확인되기 전까지, 또는 다른 곳을 쓸 때는 Jenkins 관리 → System → Global properties → Environment variables에 `BLOG_WEB_ROOT`, `OBSIDIAN_VAULT_PATH`, `OBSIDIAN_PAGES_PATH`, `PUPPETEER_EXECUTABLE_PATH`를 넣습니다.
 4. macOS가 java의 iCloud Drive 접근을 물으면 허용합니다. 전체 디스크 접근 권한은 필요 없습니다.
-5. 볼트를 다 받은 뒤 작업을 켭니다. 야간 실행은 매일 5시대에 한 번 돌고 `develop`을 배포합니다(2026-12-31까지는 0시대였습니다).
+5. 볼트를 다 받은 뒤 작업을 켭니다. 야간 실행은 매일 5시대에 한 번 돌고 `main`을 배포합니다([promotion.md](promotion.md)). 작업의 이름은 `obsidian-blog-develop` 그대로입니다.
 
 `RUN_DEPLOY`를 꺼도 전처리 단계는 발행일이 없는 글에 날짜를 써 넣습니다. 볼트를 건드리지 않는 시험 실행은 아닙니다.
 
