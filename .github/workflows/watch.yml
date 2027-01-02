@@ -34,9 +34,9 @@ env:
   WATCH_ORIGIN: https://rvnnt.dev
   # One day between publishes plus two hours of slack.
   WATCH_MAX_AGE_HOURS: '26'
-  # Leave empty while production is built from `develop`. Set to `main` when
-  # the production build target is switched (docs/ai/STATE.md, stage 0 gate 5).
-  WATCH_EXPECT_REF: ''
+  # Production is built from `main` (docs/ops/promotion.md). A build of any
+  # other branch on the live site is a failure. Empty would accept any branch.
+  WATCH_EXPECT_REF: 'main'
 
 jobs:
   # A pull request that changes the watcher: run it once against the real site
