@@ -93,7 +93,7 @@ git ls-remote --tags https://github.com/actions/setup-node | tail
 
 ## Mac의 야간 판정
 
-발행하는 Mac의 Jenkins는 매일 5시대에 `main`을 발행합니다. 관문 5의 전환 전에는 `develop`을 발행했습니다([promotion.md](promotion.md)). 2026-12-31까지는 0시대였습니다. 그 Mac이 0시대에 다른 일에 쓰여 검증이 시간 제한에 걸렸기 때문에 소유자가 옮겼습니다([기록](#2026-12-31-예약-실행은-시간-초과로-멈춤)). 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. 전에 Actions의 `verify-macos`가 부르던 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다. `Jenkinsfile`은 보호 경로입니다(2026-12-30, [harness/rules/protected-paths.md](../../harness/rules/protected-paths.md)). 변경 창에서만 바꿉니다.
+발행하는 Mac의 Jenkins는 매일 5시대에 `main`을 발행합니다. 2027-01-02까지는 `develop`을 발행했습니다([promotion.md](promotion.md)). 2026-12-31까지는 0시대였습니다. 그 Mac이 0시대에 다른 일에 쓰여 검증이 시간 제한에 걸렸기 때문에 소유자가 옮겼습니다([기록](#2026-12-31-예약-실행은-시간-초과로-멈춤)). 그 작업(`Jenkinsfile`)의 Verify 단계가 `just verify --trace off`를 부릅니다. 전에 Actions의 `verify-macos`가 부르던 것과 같은 레시피입니다. 검사 내용을 `Jenkinsfile`에 따로 적지 않습니다. `Jenkinsfile`은 보호 경로입니다(2026-12-30, [harness/rules/protected-paths.md](../../harness/rules/protected-paths.md)). 변경 창에서만 바꿉니다.
 
 ### 왜 여기서 돌리나
 
